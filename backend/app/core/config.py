@@ -60,8 +60,8 @@ class Settings(BaseSettings):
     TOOL_TIMEOUT_SECONDS: int = 30
     MAX_UPLOAD_MB: int = 10
 
-    # Local storage directory when Supabase Storage is not configured
-    LOCAL_DATA_DIR: str = str(BACKEND_ROOT / "data")
+    # Deprecated — no project data or files are persisted to local disk.
+    LOCAL_DATA_DIR: str = ""
 
     @property
     def cors_origin_list(self) -> List[str]:
@@ -74,11 +74,10 @@ class Settings(BaseSettings):
 
     @property
     def effective_database_url(self) -> str:
-        # Supabase is accessed via REST API using SUPABASE_URL + keys (no DATABASE_URL).
-        # Local SQLite database powers fast deterministic relational state on disk.
-        data_dir = Path(self.LOCAL_DATA_DIR)
-        data_dir.mkdir(parents=True, exist_ok=True)
-        return f"sqlite:///{(data_dir / 'circuit_ai.db').as_posix()}"
+        # Zero disk storage: all persistent state lives in Supabase PostgreSQL (REST API)
+        # and Supabase Storage. An in-memory SQLite engine serves only as a transient
+        # per-process working cache that auto-hydrates from and writes through to Supabase.
+        return "sqlite:///:memory:"
 
     @property
     def effective_auth_mode(self) -> str:
@@ -86,15 +85,7 @@ class Settings(BaseSettings):
             return "supabase"
         return "local"
 
-    @property
-    def storage_dir(self) -> Path:
-        p = Path(self.LOCAL_DATA_DIR) / "storage"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
-
 
 @lru_cache()
 def get_settings() -> Settings:
-    s = Settings()
-    os.makedirs(s.LOCAL_DATA_DIR, exist_ok=True)
-    return s
+    return Settings()

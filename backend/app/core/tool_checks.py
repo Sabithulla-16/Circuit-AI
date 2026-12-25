@@ -39,17 +39,16 @@ def _check_binary(name_or_path: str, version_args: list[str], fallbacks: list[st
 
 def get_system_capabilities() -> Dict[str, Any]:
     settings = get_settings()
-    db_url = settings.effective_database_url
     return {
         "app_name": settings.APP_NAME,
         "env": settings.APP_ENV,
         "auth_mode": settings.effective_auth_mode,
-        "database_backend": "supabase-rest+local-cache" if (settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY) else "sqlite-dev-fallback",
+        "database_backend": "supabase-rest" if (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY) else "in-memory-dev",
         "supabase_configured": bool(settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY),
         "storage_backend": (
             "supabase-storage"
             if (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY)
-            else "local-dev-fallback"
+            else "unconfigured"
         ),
         "celery_enabled": settings.CELERY_ENABLED,
         "providers": {

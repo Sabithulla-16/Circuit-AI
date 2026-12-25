@@ -559,16 +559,17 @@ def rerun_validation(project_id: str, user: Profile = Depends(get_current_user),
     _owned_project(db, project_id, user)
     hps = _latest_hps(db, project_id)
     report = validate_hps(hps)
-    db.add(
-        ValidationReport(
-            project_id=project_id,
-            version_number=hps.project.version_number,
-            status=report.status,
-            checks_json=[c.model_dump() for c in report.checks],
-            summary_json={"total_checks": len(report.checks), "status": report.status},
-        )
+    val_rec = ValidationReport(
+        project_id=project_id,
+        version_number=hps.project.version_number,
+        status=report.status,
+        checks_json=[c.model_dump() for c in report.checks],
+        summary_json={"total_checks": len(report.checks), "status": report.status},
     )
+    db.add(val_rec)
     db.commit()
+    db.refresh(val_rec)
+    sync_validation(val_rec)
     return report.model_dump()
 
 

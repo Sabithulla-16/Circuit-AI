@@ -4,20 +4,25 @@ from typing import Generator
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
 
 _settings = get_settings()
 _db_url = _settings.effective_database_url
 
+_is_memory_sqlite = _db_url in ("sqlite:///:memory:", "sqlite://")
 _connect_args = {"check_same_thread": False} if _db_url.startswith("sqlite") else {}
 
-engine = create_engine(
-    _db_url,
-    connect_args=_connect_args,
-    pool_pre_ping=True,
-    future=True,
-)
+_engine_kwargs = {
+    "connect_args": _connect_args,
+    "pool_pre_ping": True,
+    "future": True,
+}
+if _is_memory_sqlite:
+    _engine_kwargs["poolclass"] = StaticPool
+
+engine = create_engine(_db_url, **_engine_kwargs)
 
 if _db_url.startswith("sqlite"):
     @event.listens_for(engine, "connect")
