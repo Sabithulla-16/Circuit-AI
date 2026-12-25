@@ -9,6 +9,7 @@ from app.repositories import supabase_repo as repo
 from app.schemas.api import AssistantMessageResponse, AssistantRequest
 from app.schemas.hps import HardwareProjectSpec
 from app.services.assistant import handle_assistant_message
+from app.services.llm.base import LLMProviderError
 from app.services.supabase_client import SupabaseError
 
 router = APIRouter(prefix="/projects", tags=["assistant"])
@@ -61,14 +62,21 @@ async def send_assistant_message(
     except SupabaseError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    reply, changes_summary, new_ver, provider, model = await handle_assistant_message(
-        project=proj,
-        hps=hps,
-        user_message=payload.message.strip(),
-        user_id=user.id,
-        apply_changes=payload.apply_changes,
-        user_keys=user_keys,
-    )
+    try:
+        reply, changes_summary, new_ver, provider, model = await handle_assistant_message(
+            project=proj,
+            hps=hps,
+            user_message=payload.message.strip(),
+            user_id=user.id,
+            apply_changes=payload.apply_changes,
+            user_keys=user_keys,
+        )
+    except LLMProviderError as exc:
+        raise HTTPException(status_code=502, detail=f"AI provider error: {exc}") from exc
+    except SupabaseError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     try:
         assistant_msg = repo.insert_assistant_message(
             project_id=project_id,

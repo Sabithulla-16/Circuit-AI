@@ -158,12 +158,30 @@ export const ProjectWorkspaceLayout: React.FC = () => {
           const { value, done } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-          const blocks = buffer.split("\n\n");
+          const blocks = buffer.split(/\r?\n\r?\n/);
           buffer = blocks.pop() || "";
           for (const block of blocks) {
-            if (block.startsWith("event: done") || block.startsWith("event: status") || block.startsWith("event: progress")) {
+            if (block.includes("event: progress")) {
               qc.invalidateQueries({ queryKey: ["project-status", projectId] });
               qc.invalidateQueries({ queryKey: ["project", projectId] });
+            } else if (block.includes("event: status")) {
+              qc.invalidateQueries({ queryKey: ["project-status", projectId] });
+              qc.invalidateQueries({ queryKey: ["project", projectId] });
+            } else if (block.includes("event: done")) {
+              for (const key of [
+                "project",
+                "project-status",
+                "circuit",
+                "netlist",
+                "wiring",
+                "firmware",
+                "simulation",
+                "assembly",
+                "versions",
+                "exports",
+              ]) {
+                qc.invalidateQueries({ queryKey: [key, projectId] });
+              }
             }
           }
         }
@@ -334,7 +352,7 @@ export const ProjectWorkspaceLayout: React.FC = () => {
         method: "POST",
         body: JSON.stringify({ message: text, apply_changes: true }),
       });
-      qc.invalidateQueries({ queryKey: ["assistant", projectId] });
+      await qc.refetchQueries({ queryKey: ["assistant", projectId] });
       if (resp.new_version_number) {
         onRefreshAll();
       }
