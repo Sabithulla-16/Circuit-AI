@@ -206,6 +206,19 @@ class SupabaseRestClient:
         logger.warning("Supabase storage upload failed (%s): %s", resp.status_code, resp.text[:200])
         return False
 
+    def storage_download(self, bucket: str, path_key: str) -> Optional[bytes]:
+        if not self.has_service_key:
+            return None
+        resp = httpx.get(
+            f"{self._base()}/storage/v1/object/{bucket}/{path_key}",
+            headers=self._headers(use_service_key=True),
+            timeout=30,
+        )
+        if resp.status_code == 200:
+            return resp.content
+        logger.warning("Supabase storage download failed (%s): %s", resp.status_code, resp.text[:200])
+        return None
+
 
 def get_supabase_client() -> SupabaseRestClient:
     return SupabaseRestClient()
