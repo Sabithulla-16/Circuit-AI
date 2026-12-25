@@ -9,14 +9,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
+    tar \
     ngspice \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Arduino CLI + AVR board core + common libraries for instant first-run compiles
-RUN curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh -s -- -b /usr/local/bin \
+# Install official Arduino CLI Linux x64 binary directly (fails loudly if download/extract fails)
+RUN curl -fsSL https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Linux_64bit.tar.gz \
+    | tar -xz -C /usr/local/bin arduino-cli \
+    && chmod +x /usr/local/bin/arduino-cli \
+    && arduino-cli version \
     && arduino-cli core update-index \
     && arduino-cli core install arduino:avr \
-    && arduino-cli lib install "LiquidCrystal I2C" "DHT sensor library" "Adafruit SSD1306" "Adafruit GFX Library" "Servo" || true
+    && arduino-cli lib install "LiquidCrystal I2C" "DHT sensor library" "Adafruit SSD1306" "Adafruit GFX Library" "Servo"
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
