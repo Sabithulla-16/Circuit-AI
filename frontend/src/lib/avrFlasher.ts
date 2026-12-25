@@ -114,7 +114,7 @@ const STK_PROG_PAGE = 0x64;
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-type SerialPortLike = {
+export type SerialPortLike = {
   open: (opts: { baudRate: number }) => Promise<void>;
   close: () => Promise<void>;
   setSignals: (opts: { dataTerminalReady?: boolean; requestToSend?: boolean }) => Promise<void>;
@@ -122,22 +122,29 @@ type SerialPortLike = {
   writable: WritableStream<Uint8Array> | null;
 };
 
+export async function requestSerialPort(): Promise<SerialPortLike> {
+  const nav = navigator as unknown as {
+    serial: { requestPort: () => Promise<SerialPortLike> };
+  };
+  return nav.serial.requestPort();
+}
+
 export async function flashAvrHex(
   hexContent: string,
   board: BoardFlashOption,
   onLog: (msg: string) => void,
-  onProgress: (pct: number) => void
+  onProgress: (pct: number) => void,
+  grantedPort?: SerialPortLike
 ): Promise<void> {
   if (board.protocol !== "stk500v1") {
     throw new Error(board.note || "This board bootloader is not yet supported in browser flashing.");
   }
 
-  const nav = navigator as unknown as {
-    serial: { requestPort: () => Promise<SerialPortLike> };
-  };
-
-  onLog("Requesting USB serial port...");
-  const port = await nav.serial.requestPort();
+  let port = grantedPort;
+  if (!port) {
+    onLog("Requesting USB serial port...");
+    port = await requestSerialPort();
+  }
 
   onLog(`Opening serial port at ${board.baudRate} baud...`);
   await port.open({ baudRate: board.baudRate });

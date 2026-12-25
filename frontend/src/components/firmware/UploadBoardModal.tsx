@@ -6,6 +6,7 @@ import {
   FLASH_BOARDS,
   flashAvrHex,
   isDesktopWebSerialSupported,
+  requestSerialPort,
   type BoardFlashOption,
 } from "@/lib/avrFlasher";
 
@@ -44,6 +45,12 @@ export const UploadBoardModal: React.FC<Props> = ({ open, projectId, defaultFqbn
     }
 
     try {
+      // Request USB serial port FIRST inside the click gesture so the browser
+      // ALWAYS shows the permission prompt instead of blocking after await fetch().
+      appendLog("Opening browser USB serial port permission dialog...");
+      const port = await requestSerialPort();
+      appendLog("USB serial port selected.");
+
       setStatus("compiling");
       appendLog(`Compiling firmware for ${board.label} (${board.fqbn})...`);
       const res = await apiRequest<{
@@ -64,7 +71,7 @@ export const UploadBoardModal: React.FC<Props> = ({ open, projectId, defaultFqbn
 
       appendLog("Compilation succeeded! Starting USB flash...");
       setStatus("flashing");
-      await flashAvrHex(res.hex_content, board, appendLog, setProgress);
+      await flashAvrHex(res.hex_content, board, appendLog, setProgress, port);
       setStatus("done");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Upload failed.";
