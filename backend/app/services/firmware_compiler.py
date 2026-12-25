@@ -64,7 +64,13 @@ def compile_arduino_firmware(source_code: str, fqbn: str = "arduino:avr:uno") ->
     - NEVER fabricates a pass result if `arduino-cli` is not installed.
     """
     settings = get_settings()
-    cli = shutil.which(settings.ARDUINO_CLI_PATH)
+    cli = None
+    for cand in (settings.ARDUINO_CLI_PATH, "arduino-cli", "/usr/local/bin/arduino-cli"):
+        if cand:
+            found = shutil.which(cand)
+            if found:
+                cli = found
+                break
     if not cli:
         return {
             "compile_status": "unavailable",

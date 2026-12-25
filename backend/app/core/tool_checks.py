@@ -7,8 +7,16 @@ from typing import Any, Dict
 from app.core.config import get_settings
 
 
-def _check_binary(name_or_path: str, version_args: list[str]) -> Dict[str, Any]:
-    resolved = shutil.which(name_or_path)
+def _check_binary(name_or_path: str, version_args: list[str], fallbacks: list[str] | None = None) -> Dict[str, Any]:
+    candidates = [name_or_path, *(fallbacks or [])]
+    resolved = None
+    for cand in candidates:
+        if not cand:
+            continue
+        found = shutil.which(cand)
+        if found:
+            resolved = found
+            break
     if not resolved:
         return {"available": False, "path": None, "version": None}
     try:
@@ -57,8 +65,8 @@ def get_system_capabilities() -> Dict[str, Any]:
             },
         },
         "tools": {
-            "arduino_cli": _check_binary(settings.ARDUINO_CLI_PATH, ["version"]),
-            "ngspice": _check_binary(settings.NGSPICE_PATH, ["--version"]),
-            "kicad_cli": _check_binary(settings.KICAD_CLI_PATH, ["version"]),
+            "arduino_cli": _check_binary(settings.ARDUINO_CLI_PATH, ["version"], ["arduino-cli", "/usr/local/bin/arduino-cli"]),
+            "ngspice": _check_binary(settings.NGSPICE_PATH, ["--version"], ["ngspice", "/usr/bin/ngspice"]),
+            "kicad_cli": _check_binary(settings.KICAD_CLI_PATH, ["version"], ["kicad-cli", "/usr/bin/kicad-cli"]),
         },
     }
