@@ -42,15 +42,10 @@ def get_system_capabilities() -> Dict[str, Any]:
     return {
         "app_name": settings.APP_NAME,
         "env": settings.APP_ENV,
-        "auth_mode": settings.effective_auth_mode,
-        "database_backend": "supabase-rest" if (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY) else "in-memory-dev",
-        "supabase_configured": bool(settings.SUPABASE_URL and settings.SUPABASE_ANON_KEY),
-        "storage_backend": (
-            "supabase-storage"
-            if (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY)
-            else "unconfigured"
-        ),
-        "celery_enabled": settings.CELERY_ENABLED,
+        "auth_mode": "supabase",
+        "database_backend": "supabase-only" if settings.supabase_ready else "supabase-unconfigured",
+        "supabase_configured": settings.supabase_ready,
+        "storage_backend": "supabase-storage" if settings.supabase_ready else "unconfigured",
         "providers": {
             "primary": settings.LLM_PROVIDER,
             "fallback": settings.LLM_FALLBACK_PROVIDER,

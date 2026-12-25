@@ -7,7 +7,16 @@ import httpx
 
 from app.core.config import get_settings
 
+# Keep a tiny module-level logger
 logger = logging.getLogger(__name__)
+
+
+class SupabaseError(RuntimeError):
+    """Raised when a Supabase REST, Auth, or Storage operation fails."""
+
+    def __init__(self, message: str, status_code: int = 502) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class SupabaseRestClient:
@@ -218,6 +227,138 @@ class SupabaseRestClient:
             return resp.content
         logger.warning("Supabase storage download failed (%s): %s", resp.status_code, resp.text[:200])
         return None
+
+    # ---- Strict CRUD methods (never swallow DB errors) ----
+    def _require_service_key(self) -> None:
+        if not self.has_service_key:
+            raise SupabaseError(
+                "Supabase is not configured (missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY).",
+                status_code=503,
+            )
+
+    def rest_select_strict(
+        self,
+        table: str,
+        params: Optional[Dict[str, str]] = None,
+        use_service_key: bool = True,
+    ) -> List[Dict[str, Any]]:
+        if use_service_key:
+            self._require_service_key()
+        try:
+            resp = httpx.get(
+                f"{self._base()}/rest/v1/{table}",
+                headers=self._headers(use_service_key=use_service_key),
+                params=params or {},
+                timeout=20,
+            )
+        except httpx.HTTPError as exc:
+            raise SupabaseError(f"Supabase network error selecting {table}: {exc}", status_code=502) from exc
+        if resp.status_code >= 400:
+            raise SupabaseError(f"Supabase select {table} failed ({resp.status_code}): {resp.text[:300]}", status_code=resp.status_code)
+        data = resp.json()
+        return data if isinstance(data, list) else []
+
+    def rest_insert_strict(
+        self,
+        table: str,
+        row: Dict[str, Any],
+        use_service_key: bool = True,
+    ) -> Dict[str, Any]:
+        if use_service_key:
+            self._require_service_key()
+        headers = self._headers(use_service_key=use_service_key)
+        headers["Prefer"] = "return=representation"
+        try:
+            resp = httpx.post(
+                f"{self._base()}/rest/v1/{table}",
+                headers=headers,
+                json=row,
+                timeout=20,
+            )
+        except httpx.HTTPError as exc:
+            raise SupabaseError(f"Supabase network error inserting {table}: {exc}", status_code=502) from exc
+        if resp.status_code not in (200, 201):
+            raise SupabaseError(f"Supabase insert {table} failed ({resp.status_code}): {resp.text[:300]}", status_code=resp.status_code)
+        data = resp.json()
+        if isinstance(data, list) and data:
+            return data[0]
+        return row
+
+    def rest_update_strict(
+        self,
+        table: str,
+        params: Dict[str, str],
+        updates: Dict[str, Any],
+        use_service_key: bool = True,
+    ) -> List[Dict[str, Any]]:
+        if use_service_key:
+            self._require_service_key()
+        headers = self._headers(use_service_key=use_service_key)
+        headers["Prefer"] = "return=representation"
+        try:
+            resp = httpx.patch(
+                f"{self._base()}/rest/v1/{table}",
+                headers=headers,
+                params=params,
+                json=updates,
+                timeout=20,
+            )
+        except httpx.HTTPError as exc:
+            raise SupabaseError(f"Supabase network error updating {table}: {exc}", status_code=502) from exc
+        if resp.status_code >= 400:
+            raise SupabaseError(f"Supabase update {table} failed ({resp.status_code}): {resp.text[:300]}", status_code=resp.status_code)
+        if not resp.text.strip():
+            return []
+        data = resp.json()
+        return data if isinstance(data, list) else []
+
+    def rest_upsert_strict(
+        self,
+        table: str,
+        row: Dict[str, Any] | List[Dict[str, Any]],
+        on_conflict: str = "id",
+        use_service_key: bool = True,
+    ) -> List[Dict[str, Any]]:
+        if use_service_key:
+            self._require_service_key()
+        headers = self._headers(use_service_key=use_service_key)
+        headers["Prefer"] = "resolution=merge-duplicates,return=representation"
+        try:
+            resp = httpx.post(
+                f"{self._base()}/rest/v1/{table}",
+                headers=headers,
+                params={"on_conflict": on_conflict},
+                json=row,
+                timeout=25,
+            )
+        except httpx.HTTPError as exc:
+            raise SupabaseError(f"Supabase network error upserting {table}: {exc}", status_code=502) from exc
+        if resp.status_code not in (200, 201, 204):
+            raise SupabaseError(f"Supabase upsert {table} failed ({resp.status_code}): {resp.text[:300]}", status_code=resp.status_code)
+        if not resp.text.strip():
+            return []
+        data = resp.json()
+        return data if isinstance(data, list) else []
+
+    def rest_delete_strict(
+        self,
+        table: str,
+        params: Dict[str, str],
+        use_service_key: bool = True,
+    ) -> None:
+        if use_service_key:
+            self._require_service_key()
+        try:
+            resp = httpx.delete(
+                f"{self._base()}/rest/v1/{table}",
+                headers=self._headers(use_service_key=use_service_key),
+                params=params,
+                timeout=20,
+            )
+        except httpx.HTTPError as exc:
+            raise SupabaseError(f"Supabase network error deleting {table}: {exc}", status_code=502) from exc
+        if resp.status_code >= 400:
+            raise SupabaseError(f"Supabase delete {table} failed ({resp.status_code}): {resp.text[:300]}", status_code=resp.status_code)
 
 
 def get_supabase_client() -> SupabaseRestClient:

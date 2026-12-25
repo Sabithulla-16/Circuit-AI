@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Dict, List, Optional
-
-from sqlalchemy.orm import Session
+from typing import Any, Dict, List, Optional
 
 from app.core.config import get_settings
-from app.models.db_models import AIProviderLog
+from app.repositories import supabase_repo as repo
 from app.services.llm.base import LLMProvider, LLMProviderError, LLMResponse
 from app.services.llm.groq_provider import GroqProvider
 from app.services.llm.nvidia_provider import NvidiaProvider
@@ -28,7 +26,6 @@ class ModelRouter:
         }
 
     def _key_for(self, provider_name: str) -> str:
-        # Prefer the user's own API key over the system key when provided.
         return self.user_keys.get(provider_name, "") or (
             self.settings.GROQ_API_KEY.strip()
             if provider_name == "groq"
@@ -57,7 +54,6 @@ class ModelRouter:
 
     def _log(
         self,
-        db: Optional[Session],
         project_id: Optional[str],
         task: str,
         provider: str,
@@ -68,31 +64,23 @@ class ModelRouter:
         completion_tokens: int = 0,
         error_message: Optional[str] = None,
     ) -> None:
-        if db is None:
-            return
-        try:
-            db.add(
-                AIProviderLog(
-                    project_id=project_id,
-                    task=task,
-                    provider=provider,
-                    model=model,
-                    status=status,
-                    latency_ms=latency_ms,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    error_message=error_message,
-                )
-            )
-            db.commit()
-        except Exception:
-            db.rollback()
+        repo.insert_ai_log(
+            project_id=project_id,
+            task=task,
+            provider=provider,
+            model=model,
+            status=status,
+            latency_ms=latency_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            error_message=error_message,
+        )
 
     async def generate(
         self,
         task: str,
         messages: List[Dict[str, str]],
-        db: Optional[Session] = None,
+        db: Any = None,
         project_id: Optional[str] = None,
         temperature: float = 0.2,
         max_tokens: int = 1500,
@@ -117,7 +105,6 @@ class ModelRouter:
                     api_key_override=key_override,
                 )
                 self._log(
-                    db,
                     project_id,
                     task,
                     provider.name,
@@ -131,7 +118,7 @@ class ModelRouter:
             except LLMProviderError as exc:
                 last_err = exc
                 logger.warning("LLM provider %s failed for task %s: %s", provider.name, task, exc)
-                self._log(db, project_id, task, provider.name, model, "error", error_message=str(exc))
+                self._log(project_id, task, provider.name, model, "error", error_message=str(exc))
                 if not exc.recoverable:
                     break
         if last_err:

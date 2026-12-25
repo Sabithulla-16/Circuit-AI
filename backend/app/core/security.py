@@ -2,54 +2,60 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
-import secrets
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
 
-from jose import JWTError, jwt
+from cryptography.fernet import Fernet, InvalidToken
 
 from app.core.config import get_settings
 
-ALGORITHM = "HS256"
 
-
-def hash_password(password: str) -> str:
-    """Secure salted PBKDF2-SHA256 hash (no native bcrypt version issues)."""
-    salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 200_000)
-    return f"pbkdf2_sha256${salt}${base64.b64encode(dk).decode('ascii')}"
-
-
-def verify_password(plain_password: str, stored_hash: str) -> bool:
-    try:
-        scheme, salt, b64_dk = stored_hash.split("$", 2)
-        if scheme != "pbkdf2_sha256":
-            return False
-        expected = base64.b64decode(b64_dk.encode("ascii"))
-        actual = hashlib.pbkdf2_hmac("sha256", plain_password.encode("utf-8"), salt.encode("utf-8"), 200_000)
-        return hmac.compare_digest(actual, expected)
-    except Exception:
-        return False
-
-
-def create_access_token(subject: str, email: str, expires_delta: Optional[timedelta] = None) -> str:
+def _get_fernet() -> Fernet:
+    """
+    Build a Fernet cipher from API_KEY_ENCRYPTION_KEY in env.
+    In development only, if API_KEY_ENCRYPTION_KEY is empty, derives a deterministic
+    32-byte key from SECRET_KEY so local dev stays usable; production enforces explicit key.
+    """
     settings = get_settings()
-    now = datetime.now(timezone.utc)
-    expire = now + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
-    payload: Dict[str, Any] = {
-        "sub": subject,
-        "email": email,
-        "iat": int(now.timestamp()),
-        "exp": int(expire.timestamp()),
-        "iss": "prompt-to-circuit-ai",
-    }
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=ALGORITHM)
+    raw_key = settings.API_KEY_ENCRYPTION_KEY.strip()
+    if raw_key:
+        try:
+            return Fernet(raw_key.encode("utf-8"))
+        except Exception as exc:
+            raise RuntimeError(
+                "Invalid API_KEY_ENCRYPTION_KEY format. Expected a valid Fernet key "
+                "(generate via `Fernet.generate_key().decode()`)."
+            ) from exc
+
+    if settings.is_production:
+        raise RuntimeError("API_KEY_ENCRYPTION_KEY must be set in production.")
+
+    derived = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode("utf-8")).digest())
+    return Fernet(derived)
 
 
-def decode_local_token(token: str) -> Optional[Dict[str, Any]]:
-    settings = get_settings()
+def encrypt_api_key(plain_key: str) -> str:
+    """Encrypt a user's LLM API key using Fernet (AES-128-CBC + HMAC-SHA256)."""
+    return _get_fernet().encrypt(plain_key.strip().encode("utf-8")).decode("utf-8")
+
+
+def decrypt_api_key(encrypted_key: str) -> str:
+    """Decrypt a stored user LLM API key strictly in memory for outbound provider calls."""
     try:
-        return jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
-    except JWTError:
-        return None
+        return _get_fernet().decrypt(encrypted_key.encode("utf-8")).decode("utf-8")
+    except InvalidToken as exc:
+        raise RuntimeError(
+            "Unable to decrypt stored API key. Check that API_KEY_ENCRYPTION_KEY matches the key used to save it."
+        ) from exc
+
+
+def hash_api_key(plain_key: str) -> str:
+    """Compute a non-reversible SHA-256 fingerprint hash of the API key."""
+    return hashlib.sha256(plain_key.strip().encode("utf-8")).hexdigest()
+
+
+def mask_api_key(plain_key: str) -> str:
+    s = (plain_key or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return "••••••••"
+    return f"{s[:4]}••••{s[-4:]}"

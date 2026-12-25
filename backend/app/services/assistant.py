@@ -3,10 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy.orm import Session
-
 from app.hardware.catalogue import get_board_by_id
-from app.models.db_models import Project
 from app.schemas.hps import HardwareProjectSpec
 from app.services.circuit_planner import plan_circuit
 from app.services.component_selector import select_verified_components
@@ -15,8 +12,7 @@ from app.services.pipeline import persist_hps_artifacts
 
 
 async def handle_assistant_message(
-    db: Session,
-    project: Project,
+    project: Dict[str, Any],
     hps: HardwareProjectSpec,
     user_message: str,
     user_id: str,
@@ -24,8 +20,8 @@ async def handle_assistant_message(
     user_keys: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, Optional[str], Optional[int], str, str]:
     """
-    Answer engineering questions using the canonical HPS, or apply requested hardware revisions
-    (e.g., adding an OLED display, buzzer, push button, or switching Arduino board) as a new version.
+    Answer engineering questions using the canonical HPS via LLM, or apply requested hardware
+    revisions as a new version persisted strictly to Supabase.
     """
     msg = user_message.lower()
     current_comp_ids = [c.component_id for c in hps.components if c.category != "board"]
@@ -37,7 +33,7 @@ async def handle_assistant_message(
         if any(k in msg for k in ["add oled", "add an oled", "ssd1306"]):
             if "oled_ssd1306_i2c" not in new_comp_ids:
                 new_comp_ids.append("oled_ssd1306_i2c")
-                change_notes.append("Added OLED 0.96\" SSD1306 (I2C) display")
+                change_notes.append('Added OLED 0.96" SSD1306 (I2C) display')
         if any(k in msg for k in ["add lcd", "add an lcd", "16x2"]):
             if "lcd_16x2_i2c" not in new_comp_ids:
                 new_comp_ids.append("lcd_16x2_i2c")
@@ -82,7 +78,6 @@ async def handle_assistant_message(
 
         summary = "; ".join(change_notes)
         persist_hps_artifacts(
-            db=db,
             project=project,
             hps=updated,
             change_summary=f"Assistant revision: {summary}",
@@ -99,7 +94,6 @@ async def handle_assistant_message(
         )
         return reply, summary, next_ver, "deterministic-hps", "revision-engine"
 
-    # LLM-only responses strictly grounded in the canonical HPS (no deterministic canned Q&A)
     router = ModelRouter(user_keys=user_keys)
     if not router.any_configured():
         return (
@@ -132,8 +126,7 @@ async def handle_assistant_message(
             },
             {"role": "user", "content": f"Current HPS:\n{json.dumps(hps_compact)}\n\nQuestion: {user_message}"},
         ],
-        db=db,
-        project_id=project.id,
+        project_id=project["id"],
         temperature=0.25,
         max_tokens=2048,
     )

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,34 +9,40 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.database.base import Base
-from app.database.session import SessionLocal, engine
-from app.hardware.seed import seed_hardware_catalogue
-from app.models import db_models as _models  # noqa: F401 — ensure tables registered
-from app.services.supabase_sync import sync_catalogue
+from app.repositories import supabase_repo as repo
+from app.services.supabase_client import SupabaseError
 
 settings = get_settings()
 configure_logging(settings.DEBUG)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure schema exists for local dev/SQLite and seed verified hardware catalogue idempotently
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        seed_hardware_catalogue(db)
-    finally:
-        db.close()
-    # Mirror verified boards & components to Supabase REST tables when configured
-    sync_catalogue()
+    # Phase 2: Never start production with default/missing secrets
+    settings.validate_production_secrets()
+
+    # Phase 1: Supabase is the sole persistence layer — seed public catalogue idempotently
+    if settings.supabase_ready:
+        try:
+            repo.seed_catalogue_to_supabase()
+        except SupabaseError as exc:
+            logger.warning("Startup catalogue seed warning: %s", exc)
+
+        # Phase 3: Mark any interrupted queued/running jobs from prior crash/restart as failed
+        try:
+            recovered = repo.recover_interrupted_jobs()
+            if recovered:
+                logger.info("Recovered %d interrupted job(s) on startup.", recovered)
+        except SupabaseError as exc:
+            logger.warning("Interrupted job recovery skipped (check migrations): %s", exc)
     yield
 
 
 app = FastAPI(
     title=settings.APP_NAME,
-    version="1.0.0",
-    description="AI-powered hardware engineering platform transforming natural-language prompts into complete, validated, downloadable electronics projects.",
+    version="2.0.0",
+    description="AI-powered hardware engineering platform backed exclusively by Supabase.",
     lifespan=lifespan,
 )
 
@@ -54,7 +61,7 @@ app.include_router(api_router, prefix="/api/v1")
 def root():
     return {
         "name": settings.APP_NAME,
-        "version": "1.0.0",
+        "version": "2.0.0",
         "docs": "/docs",
         "health": "/health",
         "api": "/api/v1/system/health",

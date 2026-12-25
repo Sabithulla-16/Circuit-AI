@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import List
@@ -9,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE_ROOT = BACKEND_ROOT.parent
+
+DEV_DEFAULT_SECRET = "dev-only-secret-change-in-production-prompt-to-circuit-ai"
 
 
 class Settings(BaseSettings):
@@ -20,15 +21,13 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "Prompt-to-Circuit AI"
     APP_ENV: str = "development"
-    DEBUG: bool = True
-    SECRET_KEY: str = "dev-only-secret-change-in-production-prompt-to-circuit-ai"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    DEBUG: bool = False
+    SECRET_KEY: str = DEV_DEFAULT_SECRET
+    # Fernet key (32 url-safe base64-encoded bytes) for encrypting user LLM API keys in Supabase.
+    API_KEY_ENCRYPTION_KEY: str = ""
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,https://prompt-circuit.vercel.app"
 
-    # Auth: "supabase" or "local"
-    AUTH_MODE: str = "local"
-
-    # Supabase (URL, Anon/Publishable key, and Service/Secret key ONLY — no DATABASE_URL needed)
+    # Supabase (URL, Anon/Publishable key, and Service/Secret key — sole persistence & auth layer)
     SUPABASE_URL: str = ""
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
@@ -49,10 +48,6 @@ class Settings(BaseSettings):
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
     NVIDIA_TIMEOUT_SECONDS: int = 60
 
-    # Redis & Celery
-    REDIS_URL: str = "redis://localhost:6379/0"
-    CELERY_ENABLED: bool = False
-
     # External Hardware Tool Binaries
     ARDUINO_CLI_PATH: str = "arduino-cli"
     NGSPICE_PATH: str = "ngspice"
@@ -60,30 +55,46 @@ class Settings(BaseSettings):
     TOOL_TIMEOUT_SECONDS: int = 30
     MAX_UPLOAD_MB: int = 10
 
-    # Deprecated — no project data or files are persisted to local disk.
-    LOCAL_DATA_DIR: str = ""
+    # Rate limits (requests per minute per user)
+    RATE_LIMIT_GENERATE_PER_MIN: int = 6
+    RATE_LIMIT_COMPILE_PER_MIN: int = 10
+    RATE_LIMIT_SIM_PER_MIN: int = 10
+    RATE_LIMIT_ASSISTANT_PER_MIN: int = 20
 
     @property
     def cors_origin_list(self) -> List[str]:
         origins = [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
-        # Always allow the deployed production frontend domain in addition to env-configured origins
         for required in ("https://prompt-circuit.vercel.app", "http://localhost:5173", "http://127.0.0.1:5173"):
             if required not in origins:
                 origins.append(required)
         return origins
 
     @property
-    def effective_database_url(self) -> str:
-        # Zero disk storage: all persistent state lives in Supabase PostgreSQL (REST API)
-        # and Supabase Storage. An in-memory SQLite engine serves only as a transient
-        # per-process working cache that auto-hydrates from and writes through to Supabase.
-        return "sqlite:///:memory:"
+    def is_production(self) -> bool:
+        return self.APP_ENV.strip().lower() in ("production", "prod")
 
     @property
-    def effective_auth_mode(self) -> str:
-        if self.AUTH_MODE.lower() == "supabase" and self.SUPABASE_URL and self.SUPABASE_ANON_KEY:
-            return "supabase"
-        return "local"
+    def supabase_ready(self) -> bool:
+        return bool(self.SUPABASE_URL.strip() and self.SUPABASE_ANON_KEY.strip() and self.SUPABASE_SERVICE_ROLE_KEY.strip())
+
+    def validate_production_secrets(self) -> None:
+        """Fail fast in production if default/missing secrets are detected."""
+        if not self.is_production:
+            return
+        if not self.SECRET_KEY or self.SECRET_KEY == DEV_DEFAULT_SECRET or len(self.SECRET_KEY) < 24:
+            raise RuntimeError(
+                "Refusing to start in production with missing, weak, or default SECRET_KEY. "
+                "Set a strong random SECRET_KEY environment variable."
+            )
+        if not self.API_KEY_ENCRYPTION_KEY.strip():
+            raise RuntimeError(
+                "Refusing to start in production without API_KEY_ENCRYPTION_KEY. "
+                "Generate one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+            )
+        if not self.supabase_ready:
+            raise RuntimeError(
+                "Refusing to start in production without SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY."
+            )
 
 
 @lru_cache()

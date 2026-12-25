@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import AuthUser, get_current_user
 from app.core.config import get_settings
-from app.core.security import create_access_token, hash_password, verify_password
-from app.database.session import get_db
-from app.models.db_models import Profile
+from app.repositories import supabase_repo as repo
 from app.schemas.api import (
     AuthResponse,
     LoginRequest,
@@ -15,182 +12,125 @@ from app.schemas.api import (
     ProfileUpdateRequest,
     RegisterRequest,
 )
-from app.services.supabase_client import get_supabase_client
-from app.services.supabase_sync import hydrate_user_from_supabase, sync_profile
+from app.services.supabase_client import SupabaseError, get_supabase_client
 
 router = APIRouter(tags=["auth"])
 
 
-def _mask_key(val: str) -> str:
-    s = (val or "").strip()
-    if len(s) <= 8:
-        return "••••••••" if s else ""
-    return f"{s[:4]}••••{s[-4:]}"
-
-
-def _to_profile_resp(p: Profile) -> ProfileResponse:
-    # Strip raw API keys before returning profile JSON to client
+def _to_profile_resp(p: dict) -> ProfileResponse:
     safe_prefs = {
         k: v
-        for k, v in (p.preferences or {}).items()
+        for k, v in (p.get("preferences") or {}).items()
         if k not in ("groq_api_key", "nvidia_api_key")
     }
     return ProfileResponse(
-        id=p.id,
-        email=p.email,
-        full_name=p.full_name,
+        id=p["id"],
+        email=p["email"],
+        full_name=p.get("full_name", ""),
         preferences=safe_prefs,
-        created_at=p.created_at,
+        created_at=p["created_at"],
     )
-
-
-def _sync_local_profile(db: Session, user_id: str, email: str, full_name: str = "") -> Profile:
-    profile = db.get(Profile, user_id)
-    if not profile:
-        # Handle case where same email existed locally under a different dev UUID
-        by_email = db.query(Profile).filter(Profile.email == email).first()
-        if by_email:
-            db.delete(by_email)
-            db.commit()
-        profile = Profile(
-            id=user_id,
-            email=email,
-            full_name=full_name or email.split("@")[0],
-        )
-        db.add(profile)
-        db.commit()
-        db.refresh(profile)
-        # Restore saved user preferences (e.g. BYO API keys, default board) after server restart
-        hydrate_user_from_supabase(db, profile.id)
-        db.refresh(profile)
-    sync_profile(profile)
-    return profile
 
 
 @router.post("/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+def register(payload: RegisterRequest):
     email = payload.email.lower().strip()
     full_name = payload.full_name.strip() or email.split("@")[0]
-    settings = get_settings()
+    sb = get_supabase_client()
+    try:
+        data = sb.sign_up(email=email, password=payload.password, full_name=full_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    if settings.effective_auth_mode == "supabase":
-        sb = get_supabase_client()
-        try:
-            data = sb.sign_up(email=email, password=payload.password, full_name=full_name)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-
-        access_token = data.get("access_token")
-        user_data = data.get("user") or {}
-        if not access_token or not user_data.get("id"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Account created. Please verify your email in Supabase before signing in.",
-            )
-        profile = _sync_local_profile(
-            db,
+    access_token = data.get("access_token")
+    user_data = data.get("user") or {}
+    if not access_token or not user_data.get("id"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Account created. Please verify your email in Supabase before signing in.",
+        )
+    try:
+        profile = repo.upsert_profile(
             user_data["id"],
             user_data.get("email", email),
-            user_data.get("user_metadata", {}).get("full_name", full_name),
+            (user_data.get("user_metadata") or {}).get("full_name", full_name),
         )
-        return AuthResponse(access_token=access_token, user=_to_profile_resp(profile))
-
-    existing = db.query(Profile).filter(Profile.email == email).first()
-    if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
-
-    profile = Profile(
-        email=email,
-        full_name=full_name,
-        password_hash=hash_password(payload.password),
-    )
-    db.add(profile)
-    db.commit()
-    db.refresh(profile)
-
-    token = create_access_token(profile.id, profile.email)
-    return AuthResponse(access_token=token, user=_to_profile_resp(profile))
+    except SupabaseError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return AuthResponse(access_token=access_token, user=_to_profile_resp(profile))
 
 
 @router.post("/auth/login", response_model=AuthResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest):
     email = payload.email.lower().strip()
-    settings = get_settings()
+    sb = get_supabase_client()
+    try:
+        data = sb.sign_in_with_password(email=email, password=payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    if settings.effective_auth_mode == "supabase":
-        sb = get_supabase_client()
-        try:
-            data = sb.sign_in_with_password(email=email, password=payload.password)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-
-        access_token = data.get("access_token")
-        user_data = data.get("user") or {}
-        if not access_token or not user_data.get("id"):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
-        profile = _sync_local_profile(
-            db,
+    access_token = data.get("access_token")
+    user_data = data.get("user") or {}
+    if not access_token or not user_data.get("id"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+    try:
+        profile = repo.upsert_profile(
             user_data["id"],
             user_data.get("email", email),
-            user_data.get("user_metadata", {}).get("full_name", email.split("@")[0]),
+            (user_data.get("user_metadata") or {}).get("full_name", email.split("@")[0]),
         )
-        return AuthResponse(access_token=access_token, user=_to_profile_resp(profile))
-
-    profile = db.query(Profile).filter(Profile.email == email).first()
-    if not profile or not profile.password_hash or not verify_password(payload.password, profile.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
-
-    token = create_access_token(profile.id, profile.email)
-    return AuthResponse(access_token=token, user=_to_profile_resp(profile))
+    except SupabaseError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return AuthResponse(access_token=access_token, user=_to_profile_resp(profile))
 
 
 @router.get("/profile", response_model=ProfileResponse)
-def get_profile(user: Profile = Depends(get_current_user)):
-    return _to_profile_resp(user)
+def get_profile(user: AuthUser = Depends(get_current_user)):
+    return _to_profile_resp(
+        {
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "preferences": user.preferences,
+            "created_at": user.created_at,
+        }
+    )
 
 
 @router.patch("/profile", response_model=ProfileResponse)
-def update_profile(
-    payload: ProfileUpdateRequest,
-    user: Profile = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    if payload.full_name is not None:
-        user.full_name = payload.full_name.strip()
-    if payload.preferences is not None:
-        # Preserve stored user API keys unless updated via /profile/api-keys
-        merged = {**(user.preferences or {})}
-        for k, v in payload.preferences.items():
-            if k not in ("groq_api_key", "nvidia_api_key"):
-                merged[k] = v
-        user.preferences = merged
-    db.commit()
-    db.refresh(user)
-    sync_profile(user)
-    return _to_profile_resp(user)
+def update_profile(payload: ProfileUpdateRequest, user: AuthUser = Depends(get_current_user)):
+    try:
+        updated = repo.update_profile(user.id, full_name=payload.full_name, preferences=payload.preferences)
+    except SupabaseError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return _to_profile_resp(updated)
 
 
 @router.get("/profile/api-keys")
-def get_user_api_keys(user: Profile = Depends(get_current_user)):
-    """Return masked status of the user's own LLM API keys and the locked system model names."""
+def get_user_api_keys(user: AuthUser = Depends(get_current_user)):
+    """Return masked status of encrypted+hashed user LLM API keys and locked system model names."""
     settings = get_settings()
-    prefs = user.preferences or {}
-    groq_key = str(prefs.get("groq_api_key", "") or "").strip()
-    nvidia_key = str(prefs.get("nvidia_api_key", "") or "").strip()
+    try:
+        rows = repo.get_user_api_key_rows(user.id)
+    except SupabaseError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    by_prov = {str(r.get("provider", "")).lower(): r for r in rows}
+    groq_row = by_prov.get("groq") or {}
+    nvidia_row = by_prov.get("nvidia") or {}
     return {
         "groq": {
-            "user_key_set": bool(groq_key),
-            "masked_preview": _mask_key(groq_key),
+            "user_key_set": bool(groq_row.get("encrypted_key")),
+            "masked_preview": groq_row.get("masked_preview", ""),
             "system_model": settings.GROQ_MODEL,
             "system_key_available": bool(settings.GROQ_API_KEY.strip()),
         },
         "nvidia": {
-            "user_key_set": bool(nvidia_key),
-            "masked_preview": _mask_key(nvidia_key),
+            "user_key_set": bool(nvidia_row.get("encrypted_key")),
+            "masked_preview": nvidia_row.get("masked_preview", ""),
             "system_model": settings.NVIDIA_MODEL,
             "system_key_available": bool(settings.NVIDIA_API_KEY.strip()),
         },
@@ -198,28 +138,15 @@ def get_user_api_keys(user: Profile = Depends(get_current_user)):
 
 
 @router.put("/profile/api-keys")
-def update_user_api_keys(
-    payload: dict,
-    user: Profile = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Save or clear per-user Groq / NVIDIA API keys securely (never echoed back)."""
-    prefs = {**(user.preferences or {})}
-    if "groq_api_key" in payload:
-        val = str(payload.get("groq_api_key") or "").strip()
-        if val:
-            prefs["groq_api_key"] = val
-        else:
-            prefs.pop("groq_api_key", None)
-    if "nvidia_api_key" in payload:
-        val = str(payload.get("nvidia_api_key") or "").strip()
-        if val:
-            prefs["nvidia_api_key"] = val
-        else:
-            prefs.pop("nvidia_api_key", None)
-
-    user.preferences = prefs
-    db.commit()
-    db.refresh(user)
-    sync_profile(user)
+def update_user_api_keys(payload: dict, user: AuthUser = Depends(get_current_user)):
+    """Store user Groq / NVIDIA API keys encrypted (Fernet) + hashed (SHA-256) in Supabase."""
+    try:
+        if "groq_api_key" in payload:
+            repo.set_user_api_key(user.id, "groq", str(payload.get("groq_api_key") or ""))
+        if "nvidia_api_key" in payload:
+            repo.set_user_api_key(user.id, "nvidia", str(payload.get("nvidia_api_key") or ""))
+    except SupabaseError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
     return get_user_api_keys(user)
