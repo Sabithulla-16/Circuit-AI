@@ -163,6 +163,156 @@ npm run dev
 
 ---
 
+## Installing Hardware Engineering Tools (Local)
+
+These tools are optional for browsing projects, schematics, and BOMs, and **required** for real firmware compilation and circuit simulation. (They are pre-installed automatically in `backend/Dockerfile` for Docker/Render deployments.)
+
+### 1. Arduino CLI + AVR Core + Libraries
+
+**Windows (PowerShell):**
+```powershell
+winget install --id ArduinoSA.CLI --exact
+# Restart terminal, then install the AVR board core & standard libraries:
+arduino-cli core update-index
+arduino-cli core install arduino:avr
+arduino-cli lib install "LiquidCrystal I2C" "DHT sensor library" "Adafruit SSD1306" "Adafruit GFX Library" "Servo"
+```
+
+**macOS (Homebrew):**
+```bash
+brew install arduino-cli
+arduino-cli core update-index
+arduino-cli core install arduino:avr
+arduino-cli lib install "LiquidCrystal I2C" "DHT sensor library" "Adafruit SSD1306" "Adafruit GFX Library" "Servo"
+```
+
+**Linux (Ubuntu / Debian):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh -s -- -b /usr/local/bin
+arduino-cli core update-index
+arduino-cli core install arduino:avr
+arduino-cli lib install "LiquidCrystal I2C" "DHT sensor library" "Adafruit SSD1306" "Adafruit GFX Library" "Servo"
+```
+
+### 2. ngspice (Analog Circuit Simulation)
+
+**Windows (PowerShell):**
+```powershell
+# Download the official 64-bit Windows archive (ngspice-47_64.7z) from SourceForge:
+# https://sourceforge.net/projects/ngspice/files/ng-spice-rework/47/
+# Install 7-Zip if needed:
+winget install --id 7zip.7zip --exact
+# Extract to C:\Tools\ngspice and set NGSPICE_PATH in .env:
+# NGSPICE_PATH=C:\Tools\ngspice\Spice64\bin\ngspice_con.exe
+```
+
+**macOS (Homebrew):**
+```bash
+brew install ngspice
+```
+
+**Linux (Ubuntu / Debian):**
+```bash
+sudo apt-get update && sudo apt-get install -y ngspice
+```
+
+### 3. KiCad 10 (`kicad-cli`, Optional for Local EDA Editing)
+
+**Windows (PowerShell):**
+```powershell
+winget install --id KiCad.KiCad --exact
+```
+
+**macOS (Homebrew):**
+```bash
+brew install --cask kicad
+```
+
+**Linux (Ubuntu / Debian):**
+```bash
+sudo apt-get update && sudo apt-get install -y kicad
+```
+
+### Verify Installed Tools
+```powershell
+arduino-cli version
+ngspice --version          # Windows: C:\Tools\ngspice\Spice64\bin\ngspice_con.exe --version
+kicad-cli version
+```
+
+Or visit **`http://localhost:8000/api/v1/system/health`** (or **Settings → AI Providers & Engineering Tools** in the web app).
+
+---
+
+## Environment Variables Reference
+
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `SECRET_KEY` | Yes | Random secret string for signing local sessions |
+| `AUTH_MODE` | Yes | `supabase` (recommended) or `local` |
+| `SUPABASE_URL` | Yes | Your Supabase project URL |
+| `SUPABASE_ANON_KEY` | Yes | Supabase anon / publishable key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes | Supabase service / secret key (backend only — **never** expose to frontend) |
+| `SUPABASE_STORAGE_BUCKET_PRIVATE` | Yes | Private bucket for artifacts/ZIPs (`project-artifacts`) |
+| `SUPABASE_STORAGE_BUCKET_PUBLIC` | Yes | Public bucket for assets (`hardware-assets`) |
+| `LLM_PROVIDER` | Yes | Primary LLM provider (`groq`) |
+| `LLM_FALLBACK_PROVIDER` | Yes | Secondary fallback provider (`nvidia`) |
+| `GROQ_MODEL` | Yes | System-managed Groq model (e.g., `openai/gpt-oss-120b`) |
+| `NVIDIA_MODEL` | Yes | System-managed NVIDIA model (e.g., `nvidia/nemotron-3.5-super-vl-120b-a12b`) |
+| `GROQ_API_KEY` | Optional | System fallback key (users can supply their own in **Settings**) |
+| `NVIDIA_API_KEY` | Optional | System fallback key (users can supply their own in **Settings**) |
+| `ARDUINO_CLI_PATH` | Optional | Path to `arduino-cli` binary (defaults to `arduino-cli` on `PATH`) |
+| `NGSPICE_PATH` | Optional | Path to `ngspice` / `ngspice_con.exe` binary |
+| `KICAD_CLI_PATH` | Optional | Path to `kicad-cli` binary |
+| `CORS_ORIGINS` | Yes | Comma-separated allowed frontend URLs |
+| `VITE_API_BASE_URL` | Frontend | Backend API base URL ending in `/api/v1` |
+| `VITE_SUPABASE_URL` | Frontend | Supabase project URL |
+| `VITE_SUPABASE_ANON_KEY` | Frontend | Supabase anon / publishable key |
+
+---
+
+## Exported Project ZIP Structure
+
+```text
+<project-name>-v<rev>/
+├── README.md
+├── hps.json                         # Canonical Hardware Project Specification (v1.0)
+├── project.json                     # Project metadata & board target
+├── schematic/
+│   ├── project.kicad_pro            # KiCad 10 project file
+│   ├── project.kicad_sch            # Editable KiCad schematic
+│   ├── circuit_skidl.py             # Reproducible SKiDL Python script
+│   ├── netlist.net                  # KiCad S-expression netlist
+│   └── preview.svg                  # Rendered CAD schematic SVG
+├── wiring/
+│   ├── wiring.json                  # React Flow nodes & edges
+│   └── connections.csv              # Exact pin-to-pin table
+├── firmware/
+│   ├── src/main.ino                 # LLM-generated Arduino C++ firmware
+│   ├── libraries.txt                # Required Arduino libraries
+│   └── compilation-report.json      # Real arduino-cli compile status & output
+├── components/
+│   └── bom.csv                      # Verified Bill of Materials
+├── simulation/
+│   ├── simulation.cir               # ngspice netlist
+│   └── simulation-report.json       # Real measurements & limitations
+└── documentation/
+    ├── assembly-guide.md            # Phased step-by-step wiring & calibration guide
+    └── validation-report.json       # Deterministic ERC check report
+```
+
+---
+
+## Troubleshooting
+
+- **`arduino-cli` not found after install:** Open a **new** terminal so Windows reloads your updated `PATH`, or set the full path in `ARDUINO_CLI_PATH`.
+- **Firmware generation reports *"No LLM API key configured"*:** Add your own **Groq** or **NVIDIA** API key under **Settings → Personal AI Provider Keys**.
+- **First-run compilation takes longer:** The backend serializes compiles (`--jobs 1`) with a `90s` timeout and auto-installs allowlisted missing libraries (`LiquidCrystal I2C`, `DHT`, `SSD1306`, `GFX`, `Servo`).
+- **Simulation shows `unsupported`:** `ngspice` simulates analog/discrete subcircuits only; digital protocol sensors (`DHT11/22`, `HC-SR04`, `I2C` displays, RF modules) and ATmega firmware execution are intentionally marked `unsupported` rather than fabricated.
+- **CORS error after deploying:** Add your exact deployed frontend HTTPS URL (without trailing slash) to `CORS_ORIGINS` on Render and restart the service.
+
+---
+
 ## Deployment Guide (Render + Supabase)
 
 ### Backend — Render Docker Web Service
