@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -32,7 +32,8 @@ import {
 import { AssistantPanel } from "@/components/assistant/AssistantPanel";
 import { Badge, Button, ErrorBanner } from "@/components/ui/primitives";
 import { WorkspaceContext } from "@/components/workspace/WorkspaceContext";
-import { apiRequest, downloadWithAuth } from "@/lib/api";
+import { API_BASE, apiRequest, downloadWithAuth } from "@/lib/api";
+import { useAuthStore } from "@/stores/authStore";
 import { toast } from "@/stores/toastStore";
 import { useThemeStore } from "@/stores/themeStore";
 import { cn } from "@/lib/utils";
@@ -133,6 +134,49 @@ export const ProjectWorkspaceLayout: React.FC = () => {
   });
 
   const ready = project?.status === "completed";
+  const isPipelineActive = Boolean(project?.status && ACTIVE_PIPELINE_STATUSES.includes(project.status));
+
+  // Real SSE stream of persisted project_events while generation is active
+  useEffect(() => {
+    if (!isPipelineActive || !projectId) return;
+    const token = useAuthStore.getState().token;
+    if (!token) return;
+    const ctrl = new AbortController();
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/projects/${projectId}/events?after_id=0`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: ctrl.signal,
+        });
+        if (!res.ok || !res.body) return;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!cancelled) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() || "";
+          for (const block of blocks) {
+            if (block.startsWith("event: done") || block.startsWith("event: status") || block.startsWith("event: progress")) {
+              qc.invalidateQueries({ queryKey: ["project-status", projectId] });
+              qc.invalidateQueries({ queryKey: ["project", projectId] });
+            }
+          }
+        }
+      } catch {
+        // Fallback polling handled by React Query refetchInterval
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [isPipelineActive, projectId, qc]);
 
   const { data: circuit } = useQuery<CircuitPayload>({
     queryKey: ["circuit", projectId, project?.current_version],

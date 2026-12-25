@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -36,9 +36,76 @@ const PIPELINE_STAGES = [
 ];
 
 export const GenerationProgressCard: React.FC = () => {
-  const { project, statusData } = useWorkspace();
+  const { projectId, project, statusData, onRegenerate, regenerating, onRefreshAll } = useWorkspace();
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [submittingClar, setSubmittingClar] = useState(false);
   const currentPct = statusData?.job?.progress ?? 0;
   const currentStage = statusData?.job?.current_stage || "analyzing";
+
+  const isClarifying = project?.status === "awaiting_clarification" && (project.clarification_questions?.length ?? 0) > 0;
+
+  if (isClarifying && project) {
+    const handleSubmit = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setSubmittingClar(true);
+      try {
+        const { apiRequest } = await import("@/lib/api");
+        await apiRequest(`/projects/${projectId}/clarifications`, {
+          method: "POST",
+          body: JSON.stringify({ answers, resume_generation: true }),
+        });
+        onRefreshAll();
+      } finally {
+        setSubmittingClar(false);
+      }
+    };
+    return (
+      <Card className="max-w-3xl mx-auto overflow-hidden">
+        <div className="border-b border-border-subtle bg-bg-elevated px-6 py-4">
+          <h2 className="text-lg font-semibold text-text-primary">Clarification needed</h2>
+          <p className="text-xs text-text-secondary mt-0.5">
+            Answer the required hardware details below so we can design an accurate circuit without guessing ratings.
+          </p>
+        </div>
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {project.clarification_questions.map((q) => (
+            <div key={q.id} className="space-y-1.5">
+              <label className="text-xs font-semibold text-text-primary">{q.question}</label>
+              {Array.isArray(q.options) && q.options.length > 0 ? (
+                <select
+                  value={answers[q.id] || ""}
+                  onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                  required
+                  className="h-9 w-full rounded-lg border border-border-strong bg-bg-surface px-3 text-sm text-text-primary"
+                >
+                  <option value="">Select an option...</option>
+                  {q.options.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  required
+                  value={answers[q.id] || ""}
+                  onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                  placeholder="Enter specification..."
+                  className="h-9 w-full rounded-lg border border-border-strong bg-bg-surface px-3 text-sm text-text-primary"
+                />
+              )}
+            </div>
+          ))}
+          <div className="flex justify-end pt-2">
+            <Button type="submit" variant="primary" disabled={submittingClar}>
+              {submittingClar ? "Resuming..." : "Submit & Resume Generation"}
+            </Button>
+          </div>
+        </form>
+      </Card>
+    );
+  }
 
   return (
     <Card className="max-w-3xl mx-auto overflow-hidden">
@@ -108,8 +175,18 @@ export const GenerationProgressCard: React.FC = () => {
       </div>
 
       {project?.last_error && (
-        <div className="border-t border-status-err/30 bg-status-err/10 px-6 py-3 text-xs font-mono text-status-err">
-          {project.last_error}
+        <div className="border-t border-status-err/30 bg-status-err/10 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-mono text-status-err">{project.last_error}</span>
+          <Button variant="primary" size="sm" disabled={regenerating} onClick={onRegenerate}>
+            {regenerating ? "Retrying..." : "Retry Generation"}
+          </Button>
+        </div>
+      )}
+      {!project?.last_error && project?.status === "failed" && (
+        <div className="border-t border-status-err/30 bg-status-err/10 px-6 py-3 flex items-center justify-end">
+          <Button variant="primary" size="sm" disabled={regenerating} onClick={onRegenerate}>
+            {regenerating ? "Retrying..." : "Retry Generation"}
+          </Button>
         </div>
       )}
     </Card>
