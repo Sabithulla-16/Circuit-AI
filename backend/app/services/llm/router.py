@@ -47,8 +47,6 @@ class ModelRouter:
 
     def _model_for_task(self, provider_name: str, task: str) -> str:
         if provider_name == "groq":
-            if task in ("clarification", "explanation"):
-                return self.settings.GROQ_FAST_MODEL
             return self.settings.GROQ_MODEL
         return self.settings.NVIDIA_MODEL
 

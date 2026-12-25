@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, NavLink, Outlet, useParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -97,6 +97,7 @@ const ACTIVE_PIPELINE_STATUSES = [
 
 export const ProjectWorkspaceLayout: React.FC = () => {
   const { projectId = "" } = useParams();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const { theme, toggleTheme } = useThemeStore();
 
@@ -317,12 +318,18 @@ export const ProjectWorkspaceLayout: React.FC = () => {
     }
   };
 
+  const isBuilding = Boolean(
+    regenerating || (project?.status && ACTIVE_PIPELINE_STATUSES.includes(project.status))
+  );
+
   const onRegenerate = async () => {
     setActionError(null);
     setRegenerating(true);
     try {
       await apiRequest(`/projects/${projectId}/generate`, { method: "POST" });
-      onRefreshAll();
+      await qc.refetchQueries({ queryKey: ["project", projectId] });
+      await qc.refetchQueries({ queryKey: ["project-status", projectId] });
+      navigate(`/projects/${projectId}/overview`);
       toast.info("Generation pipeline restarted.");
     } catch (err) {
       const msg = errText(err, "Failed to restart generation pipeline.");
@@ -465,12 +472,12 @@ export const ProjectWorkspaceLayout: React.FC = () => {
             <Button
               variant="secondary"
               size="sm"
-              disabled={regenerating}
+              disabled={isBuilding}
               onClick={onRegenerate}
               className="hidden sm:inline-flex"
             >
-              <RefreshCw className={cn("h-3.5 w-3.5", regenerating && "animate-spin")} />
-              {regenerating ? "Starting..." : "Regenerate"}
+              <RefreshCw className={cn("h-3.5 w-3.5", isBuilding && "animate-spin")} />
+              {isBuilding ? "Building..." : "Regenerate"}
             </Button>
             <Button variant="primary" size="sm" disabled={!ready || exporting} onClick={onExportZip}>
               <Download className="h-3.5 w-3.5" />
