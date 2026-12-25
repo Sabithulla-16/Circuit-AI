@@ -118,8 +118,29 @@ def generate_schematic_svg(hps: HardwareProjectSpec) -> str:
     periph_cols = 2 if len(peripherals) > 3 else 1
     rows = max(1, (len(peripherals) + periph_cols - 1) // periph_cols)
 
-    width = periph_x_col0 + (periph_cols * periph_w) + ((periph_cols - 1) * 70) + 70
-    height = max(620, 210 + rows * 195)
+    # Guarantee enough width so bottom legend & summary text never collide
+    width = max(1060, periph_x_col0 + (periph_cols * periph_w) + ((periph_cols - 1) * 70) + 70)
+
+    # Pre-compute dynamic per-column Y layout so tall component boxes NEVER overlap
+    col_y_tracker = [120] * periph_cols
+    periph_layout: List[Tuple[int, int, int, List[str]]] = []
+    for idx, comp in enumerate(peripherals):
+        col = idx % periph_cols
+        comp_pins: List[str] = []
+        for conn in hps.connections:
+            if conn.from_ref == comp.ref_des and conn.from_pin not in comp_pins:
+                comp_pins.append(conn.from_pin)
+            if conn.to_ref == comp.ref_des and conn.to_pin not in comp_pins:
+                comp_pins.append(conn.to_pin)
+        if not comp_pins:
+            comp_pins = [p["name"] for p in comp.pins[:4]] or ["1", "2"]
+        bh = max(124, 78 + len(comp_pins) * 30)
+        bx = periph_x_col0 + col * periph_col_gap
+        by = col_y_tracker[col]
+        col_y_tracker[col] += bh + 44  # generous vertical gap between boxes
+        periph_layout.append((bx, by, bh, comp_pins))
+
+    height = max(620, max(col_y_tracker) + 84)
 
     # Collect unique MCU pins used
     mcu_pins: List[str] = []
@@ -196,23 +217,10 @@ def generate_schematic_svg(hps: HardwareProjectSpec) -> str:
         if role_txt:
             svg.append(f'<text x="{mcu_x + 14}" y="{py + 4}" fill="#94a3b8" font-size="9.5">{html.escape(role_txt)}</text>')
 
-    # Peripheral blocks
+    # Peripheral blocks (using precomputed dynamic Y offsets so zero overlap)
     for idx, comp in enumerate(peripherals):
-        col = idx % periph_cols
-        row = idx // periph_cols
-        bx = periph_x_col0 + col * periph_col_gap
-        by = 120 + row * 195
+        bx, by, bh, comp_pins = periph_layout[idx]
         bw = periph_w
-
-        comp_pins: List[str] = []
-        for conn in hps.connections:
-            if conn.from_ref == comp.ref_des and conn.from_pin not in comp_pins:
-                comp_pins.append(conn.from_pin)
-            if conn.to_ref == comp.ref_des and conn.to_pin not in comp_pins:
-                comp_pins.append(conn.to_pin)
-        if not comp_pins:
-            comp_pins = [p["name"] for p in comp.pins[:4]] or ["1", "2"]
-        bh = max(124, 76 + len(comp_pins) * 30)
         stroke = "#f59e0b" if comp.category == "sensor" else ("#22c55e" if comp.category in ("actuator", "passive") else "#a78bfa")
 
         svg.append(f'<rect x="{bx}" y="{by}" width="{bw}" height="{bh}" rx="5" fill="#111827" stroke="{stroke}" stroke-width="1.8"/>')
@@ -275,13 +283,13 @@ def generate_schematic_svg(hps: HardwareProjectSpec) -> str:
         ("#f59e0b", "Analog"),
         ("#22c55e", "PWM"),
         ("#38bdf8", "Digital / I2C"),
-        ("#f97316", "Actuator / Relay"),
+        ("#f97316", "Relay / Ctrl"),
     ]
     lx = 34
     for c_hex, lbl in legend_items:
-        svg.append(f'<line x1="{lx}" y1="{ly + 19}" x2="{lx + 20}" y2="{ly + 19}" stroke="{c_hex}" stroke-width="3"/>')
-        svg.append(f'<text x="{lx + 26}" y="{ly + 23}" fill="#cbd5e1" font-size="10.5">{lbl}</text>')
-        lx += 130
+        svg.append(f'<line x1="{lx}" y1="{ly + 19}" x2="{lx + 18}" y2="{ly + 19}" stroke="{c_hex}" stroke-width="3"/>')
+        svg.append(f'<text x="{lx + 24}" y="{ly + 23}" fill="#cbd5e1" font-size="10">{lbl}</text>')
+        lx += 110
     svg.append(
         f'<text x="{width - 34}" y="{ly + 23}" fill="#94a3b8" font-size="10.5" text-anchor="end">'
         f'Lines 1–{len(hps.connections)} match Wiring Table 1:1  ·  {len(hps.components)} parts</text>'

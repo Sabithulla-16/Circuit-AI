@@ -256,10 +256,14 @@ def plan_circuit(
             r_pin = allocator.allocate_pwm(ref, "R", "pwm")
             g_pin = allocator.allocate_pwm(ref, "G", "pwm")
             b_pin = allocator.allocate_pwm(ref, "B", "pwm")
-            add_conn("RGB_R", "U1", r_pin, ref, "R", "pwm", "#ef4444", "Use 220Ω series resistor")
-            add_conn("RGB_G", "U1", g_pin, ref, "G", "pwm", "#22c55e", "Use 220Ω series resistor")
-            add_conn("RGB_B", "U1", b_pin, ref, "B", "pwm", "#38bdf8", "Use 220Ω series resistor")
-            add_conn("GND", ref, "K", "U1", "GND", "ground", "#64748b")
+            if resistor_led:
+                add_conn("RGB_R_DRV", "U1", r_pin, resistor_led.ref_des, "1", "pwm", "#ef4444", f"Red channel via {resistor_led.value or '220Ω'} resistor")
+                add_conn("RGB_R", resistor_led.ref_des, "2", ref, "R", "passive", "#ef4444", "Current-limited Red anode")
+            else:
+                add_conn("RGB_R", "U1", r_pin, ref, "R", "pwm", "#ef4444", "Add 220Ω series resistor on Red")
+            add_conn("RGB_G", "U1", g_pin, ref, "G", "pwm", "#22c55e", "Add 220Ω series resistor on Green")
+            add_conn("RGB_B", "U1", b_pin, ref, "B", "pwm", "#38bdf8", "Add 220Ω series resistor on Blue")
+            add_conn("GND", ref, "K", "U1", "GND", "ground", "#64748b", "Common cathode to GND")
             pin_defs["RGB_R_PIN"] = r_pin
             pin_defs["RGB_G_PIN"] = g_pin
             pin_defs["RGB_B_PIN"] = b_pin

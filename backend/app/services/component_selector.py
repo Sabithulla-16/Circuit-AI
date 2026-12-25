@@ -11,7 +11,7 @@ def _ref_prefix(component_id: str, category: str) -> str:
         return "R"
     if component_id.startswith("capacitor"):
         return "C"
-    if component_id.startswith("led"):
+    if component_id.startswith("led") or "rgb_led" in component_id:
         return "D"
     if component_id.startswith("diode"):
         return "D"

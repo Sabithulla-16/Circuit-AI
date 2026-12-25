@@ -155,6 +155,53 @@ def validate_hps(hps: HardwareProjectSpec) -> HPSValidation:
             )
         )
 
+    # 8. RGB LED current-limiting resistor protection (requires resistor per channel)
+    if "rgb_led_5mm" in by_id:
+        rgb_conn_refs = {c.from_ref for c in hps.connections if c.net_name.startswith("RGB_")} | {
+            c.to_ref for c in hps.connections if c.net_name.startswith("RGB_")
+        }
+        has_inline_r = any(r.startswith("R") for r in rgb_conn_refs)
+        checks.append(
+            HPSValidationCheck(
+                name="RGB LED current limiting",
+                status="passed" if has_inline_r else "warning",
+                category="protection",
+                message=(
+                    "Series current-limiting resistor connected to RGB LED channel."
+                    if has_inline_r
+                    else "RGB LED channels R/G/B are connected without series resistors — add one 220Ω–330Ω resistor per color channel (3 total) to prevent LED/MCU pin damage."
+                ),
+                recommendation=None if has_inline_r else "Place a 220Ω resistor in series with each of R, G, and B.",
+            )
+        )
+
+    # 9. Floating / unconnected component check
+    connected_refs = {c.from_ref for c in hps.connections} | {c.to_ref for c in hps.connections}
+    floating = [
+        f"{c.ref_des} ({c.name})"
+        for c in hps.components
+        if c.category != "board" and c.ref_des not in connected_refs
+    ]
+    if floating:
+        checks.append(
+            HPSValidationCheck(
+                name="Unconnected component check",
+                status="warning",
+                category="integrity",
+                message=f"Components present in BOM but not wired in netlist: {', '.join(floating)}.",
+                recommendation="Connect these components to the circuit or remove unused parts from the HPS.",
+            )
+        )
+    else:
+        checks.append(
+            HPSValidationCheck(
+                name="Unconnected component check",
+                status="passed",
+                category="integrity",
+                message="All BOM components are connected to at least one electrical net.",
+            )
+        )
+
     # Overall status
     statuses = {chk.status for chk in checks}
     if "critical" in statuses:
