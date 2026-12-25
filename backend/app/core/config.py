@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     SECRET_KEY: str = "dev-only-secret-change-in-production-prompt-to-circuit-ai"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
-    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,https://prompt-circuit.vercel.app"
 
     # Auth: "supabase" or "local"
     AUTH_MODE: str = "local"
@@ -65,7 +65,12 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins = [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        # Always allow the deployed production frontend domain in addition to env-configured origins
+        for required in ("https://prompt-circuit.vercel.app", "http://localhost:5173", "http://127.0.0.1:5173"):
+            if required not in origins:
+                origins.append(required)
+        return origins
 
     @property
     def effective_database_url(self) -> str:
