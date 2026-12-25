@@ -25,8 +25,10 @@ class NvidiaProvider(LLMProvider):
         temperature: float = 0.2,
         max_tokens: int = 1500,
         json_mode: bool = False,
+        api_key_override: Optional[str] = None,
     ) -> LLMResponse:
-        if not self.is_configured():
+        effective_key = (api_key_override or self.settings.NVIDIA_API_KEY).strip()
+        if not effective_key:
             raise LLMProviderError("NVIDIA_API_KEY is not configured.", provider=self.name, recoverable=True)
 
         target_model = model or self.settings.NVIDIA_MODEL
@@ -48,7 +50,7 @@ class NvidiaProvider(LLMProvider):
             "max_tokens": max_tokens,
         }
         headers = {
-            "Authorization": f"Bearer {self.settings.NVIDIA_API_KEY.strip()}",
+            "Authorization": f"Bearer {effective_key}",
             "Content-Type": "application/json",
         }
 

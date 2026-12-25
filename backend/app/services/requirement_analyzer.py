@@ -196,6 +196,7 @@ async def analyze_requirements(
     answers: Optional[Dict[str, Any]] = None,
     db: Optional[Session] = None,
     project_id: Optional[str] = None,
+    user_keys: Optional[Dict[str, str]] = None,
 ) -> Tuple[Dict[str, Any], Optional[str], Optional[str]]:
     """
     Analyze natural-language prompt using configured LLM (Groq -> NVIDIA fallback),
@@ -204,7 +205,7 @@ async def analyze_requirements(
     """
     answers = answers or {}
     baseline = _deterministic_analyze(prompt, answers)
-    router = ModelRouter()
+    router = ModelRouter(user_keys=user_keys)
 
     if not router.any_configured():
         return baseline, "deterministic", "rule-engine"

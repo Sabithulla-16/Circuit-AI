@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Cpu, LogOut, Moon, Save, Sun, User, Wrench } from "lucide-react";
+import { Check, Cpu, KeyRound, LogOut, Moon, Save, Sun, Trash2, User, Wrench } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { GlobalLayout } from "@/components/layout/GlobalLayout";
 import { Badge, Button, Card, ErrorBanner, Input } from "@/components/ui/primitives";
@@ -8,6 +8,21 @@ import { apiRequest } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 import { useThemeStore } from "@/stores/themeStore";
 import type { SystemCapabilities, UserProfile } from "@/types";
+
+interface UserApiKeysStatus {
+  groq: {
+    user_key_set: boolean;
+    masked_preview: string;
+    system_model: string;
+    system_key_available: boolean;
+  };
+  nvidia: {
+    user_key_set: boolean;
+    masked_preview: string;
+    system_model: string;
+    system_key_available: boolean;
+  };
+}
 
 const BOARDS = [
   { id: "arduino_uno_r3", label: "Arduino Uno R3" },
@@ -32,10 +47,42 @@ export const ProfilePage: React.FC = () => {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Per-user BYO LLM API keys (models remain locked to system defaults)
+  const [groqInput, setGroqInput] = useState("");
+  const [nvidiaInput, setNvidiaInput] = useState("");
+  const [savingKeys, setSavingKeys] = useState(false);
+  const [savedKeys, setSavedKeys] = useState(false);
+
   const { data: caps } = useQuery<SystemCapabilities>({
     queryKey: ["system-health"],
     queryFn: () => apiRequest<SystemCapabilities>("/system/health"),
   });
+
+  const { data: apiKeys, refetch: refetchKeys } = useQuery<UserApiKeysStatus>({
+    queryKey: ["profile-api-keys"],
+    queryFn: () => apiRequest<UserApiKeysStatus>("/profile/api-keys"),
+  });
+
+  const saveApiKey = async (body: { groq_api_key?: string; nvidia_api_key?: string }) => {
+    setSavingKeys(true);
+    setSavedKeys(false);
+    setError(null);
+    try {
+      await apiRequest("/profile/api-keys", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      });
+      if ("groq_api_key" in body) setGroqInput("");
+      if ("nvidia_api_key" in body) setNvidiaInput("");
+      await refetchKeys();
+      setSavedKeys(true);
+      setTimeout(() => setSavedKeys(false), 2400);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save API key.");
+    } finally {
+      setSavingKeys(false);
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -168,6 +215,126 @@ export const ProfilePage: React.FC = () => {
                 <Moon className="h-4 w-4" />
                 Dark Mode
               </button>
+            </div>
+          </Card>
+
+          {/* Per-User AI Provider API Keys (System Models Locked) */}
+          <Card className="overflow-hidden">
+            <div className="border-b border-border-subtle bg-bg-elevated px-5 py-3 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 text-xs font-semibold text-text-primary">
+                <KeyRound className="h-3.5 w-3.5 text-accent-primary" />
+                Personal AI Provider Keys
+              </span>
+              {savedKeys && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-status-pass">
+                  <Check className="h-3 w-3" />
+                  Updated
+                </span>
+              )}
+            </div>
+            <div className="p-5 space-y-5">
+              <p className="text-xs text-text-secondary">
+                Use your own Groq and NVIDIA API keys for circuit planning, firmware generation, and the AI
+                assistant. Keys are stored server-side and never returned in full. Models remain managed by the system.
+              </p>
+
+              {/* Groq */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-text-primary">Groq API Key (Primary)</label>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-text-muted">
+                      Model: {apiKeys?.groq.system_model || "system default"}
+                    </span>
+                    <Badge status={apiKeys?.groq.user_key_set ? "verified" : "unavailable"}>
+                      {apiKeys?.groq.user_key_set
+                        ? `Personal: ${apiKeys.groq.masked_preview}`
+                        : "Not set"}
+                    </Badge>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Input
+                    type="password"
+                    value={groqInput}
+                    onChange={(e) => setGroqInput(e.target.value)}
+                    placeholder="gsk_..."
+                    className="w-full sm:flex-1"
+                  />
+                  <div className="flex gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={savingKeys || !groqInput.trim()}
+                      onClick={() => saveApiKey({ groq_api_key: groqInput.trim() })}
+                      className="flex-1 sm:flex-none"
+                    >
+                      Save
+                    </Button>
+                    {apiKeys?.groq.user_key_set && (
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        disabled={savingKeys}
+                        onClick={() => saveApiKey({ groq_api_key: "" })}
+                        title="Remove saved Groq key"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* NVIDIA */}
+              <div className="space-y-2 pt-3 border-t border-border-subtle">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-text-primary">NVIDIA API Key (Fallback)</label>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-text-muted">
+                      Model: {apiKeys?.nvidia.system_model || "system default"}
+                    </span>
+                    <Badge status={apiKeys?.nvidia.user_key_set ? "verified" : "unavailable"}>
+                      {apiKeys?.nvidia.user_key_set
+                        ? `Personal: ${apiKeys.nvidia.masked_preview}`
+                        : "Not set"}
+                    </Badge>
+                  </div>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Input
+                    type="password"
+                    value={nvidiaInput}
+                    onChange={(e) => setNvidiaInput(e.target.value)}
+                    placeholder="nvapi-..."
+                    className="w-full sm:flex-1"
+                  />
+                  <div className="flex gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={savingKeys || !nvidiaInput.trim()}
+                      onClick={() => saveApiKey({ nvidia_api_key: nvidiaInput.trim() })}
+                      className="flex-1 sm:flex-none"
+                    >
+                      Save
+                    </Button>
+                    {apiKeys?.nvidia.user_key_set && (
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        disabled={savingKeys}
+                        onClick={() => saveApiKey({ nvidia_api_key: "" })}
+                        title="Remove saved NVIDIA key"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </Card>
 

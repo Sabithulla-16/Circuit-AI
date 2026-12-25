@@ -4,10 +4,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from app.core.config import get_settings
+
+# Serialize Arduino compiles to avoid memory spikes (OOM) on 512 MB hosting tiers.
+_COMPILE_LOCK = threading.Lock()
 
 # Safe allowlist of official Arduino libraries that can be auto-installed if missing during compile.
 MISSING_HEADER_TO_LIB = {
@@ -21,7 +25,7 @@ MISSING_HEADER_TO_LIB = {
 
 def _run_compile(cli: str, fqbn: str, sketch_dir: Path, build_dir: Path, timeout_s: int) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [cli, "compile", "--fqbn", fqbn, "--output-dir", str(build_dir), str(sketch_dir)],
+        [cli, "compile", "--jobs", "1", "--fqbn", fqbn, "--output-dir", str(build_dir), str(sketch_dir)],
         capture_output=True,
         text=True,
         timeout=timeout_s,
@@ -85,20 +89,21 @@ def compile_arduino_firmware(source_code: str, fqbn: str = "arduino:avr:uno") ->
 
         notes: list[str] = []
         try:
-            proc = _run_compile(cli, fqbn, sketch_dir, build_dir, compile_timeout)
-            output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+            with _COMPILE_LOCK:
+                proc = _run_compile(cli, fqbn, sketch_dir, build_dir, compile_timeout)
+                output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
 
-            # Retry once if a cold-start transient error or allowlisted missing library occurred
-            if proc.returncode != 0:
-                installed_lib = _try_install_missing_lib(cli, output)
-                if installed_lib:
-                    notes.append(f"[auto-fix] Installed missing library '{installed_lib}' and retried compilation.")
-                    proc = _run_compile(cli, fqbn, sketch_dir, build_dir, compile_timeout)
-                    output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-                elif "timeout" in output.lower() or "lock" in output.lower():
-                    notes.append("[auto-retry] Retrying compilation after transient build error.")
-                    proc = _run_compile(cli, fqbn, sketch_dir, build_dir, compile_timeout)
-                    output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+                # Retry once if a cold-start transient error or allowlisted missing library occurred
+                if proc.returncode != 0:
+                    installed_lib = _try_install_missing_lib(cli, output)
+                    if installed_lib:
+                        notes.append(f"[auto-fix] Installed missing library '{installed_lib}' and retried compilation.")
+                        proc = _run_compile(cli, fqbn, sketch_dir, build_dir, compile_timeout)
+                        output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+                    elif "timeout" in output.lower() or "lock" in output.lower():
+                        notes.append("[auto-retry] Retrying compilation after transient build error.")
+                        proc = _run_compile(cli, fqbn, sketch_dir, build_dir, compile_timeout)
+                        output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
 
             prefix = ("\n".join(notes) + "\n\n") if notes else ""
             if proc.returncode == 0:

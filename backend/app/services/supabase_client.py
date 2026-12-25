@@ -152,6 +152,43 @@ class SupabaseRestClient:
         data = resp.json()
         return data[0] if isinstance(data, list) and data else data
 
+    def rest_upsert(
+        self,
+        table: str,
+        row: Dict[str, Any] | List[Dict[str, Any]],
+        on_conflict: str = "id",
+        use_service_key: bool = True,
+    ) -> Any:
+        if not self.is_configured or not self.has_service_key:
+            return None
+        headers = self._headers(use_service_key=use_service_key)
+        headers["Prefer"] = "resolution=merge-duplicates,return=minimal"
+        resp = httpx.post(
+            f"{self._base()}/rest/v1/{table}",
+            headers=headers,
+            params={"on_conflict": on_conflict},
+            json=row,
+            timeout=20,
+        )
+        if resp.status_code not in (200, 201, 204):
+            logger.warning("Supabase upsert %s failed (%s): %s", table, resp.status_code, resp.text[:300])
+            return None
+        return True
+
+    def rest_delete(self, table: str, params: Dict[str, str], use_service_key: bool = True) -> bool:
+        if not self.is_configured or not self.has_service_key:
+            return False
+        resp = httpx.delete(
+            f"{self._base()}/rest/v1/{table}",
+            headers=self._headers(use_service_key=use_service_key),
+            params=params,
+            timeout=15,
+        )
+        if resp.status_code not in (200, 204):
+            logger.warning("Supabase delete %s failed (%s): %s", table, resp.status_code, resp.text[:200])
+            return False
+        return True
+
     def storage_upload(self, bucket: str, path_key: str, content: bytes, content_type: str = "application/octet-stream") -> bool:
         if not self.has_service_key:
             return False

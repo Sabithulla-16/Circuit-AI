@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -12,6 +12,8 @@ import {
 import { GlobalLayout } from "@/components/layout/GlobalLayout";
 import { PROJECT_TEMPLATES } from "@/data/templates";
 import { apiRequest } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ui/Notifications";
+import { toast } from "@/stores/toastStore";
 import type { ProjectSummary } from "@/types";
 import {
   Badge,
@@ -37,7 +39,17 @@ export const DashboardPage: React.FC<{ projectsOnly?: boolean }> = ({ projectsOn
   const [quickPrompt, setQuickPrompt] = useState("");
   const [quickBoard, setQuickBoard] = useState("arduino_uno_r3");
   const [quickLoading, setQuickLoading] = useState(false);
+  const quickInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = quickInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [quickPrompt]);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -90,16 +102,27 @@ export const DashboardPage: React.FC<{ projectsOnly?: boolean }> = ({ projectsOn
     }
   };
 
-  const handleDelete = async (e: React.MouseEvent, id: string) => {
+  const handleDelete = (e: React.MouseEvent, proj: ProjectSummary) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!window.confirm("Delete this project and all generated artifacts?")) return;
+    setDeleteTarget(proj);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
     setActionError(null);
+    setDeleting(true);
     try {
-      await apiRequest(`/projects/${id}`, { method: "DELETE" });
+      await apiRequest(`/projects/${deleteTarget.id}`, { method: "DELETE" });
       qc.invalidateQueries({ queryKey: ["projects"] });
+      toast.success(`Deleted "${deleteTarget.name}"`);
+      setDeleteTarget(null);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to delete project.");
+      const msg = err instanceof Error ? err.message : "Failed to delete project.";
+      setActionError(msg);
+      toast.error(msg);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -157,17 +180,19 @@ export const DashboardPage: React.FC<{ projectsOnly?: boolean }> = ({ projectsOn
                   <Sparkles className="h-3.5 w-3.5" />
                   AI Quick Create
                 </div>
-                <div className="flex flex-col md:flex-row gap-3">
-                  <Input
+                <div className="flex flex-col md:flex-row md:items-end gap-3">
+                  <textarea
+                    ref={quickInputRef}
+                    rows={1}
                     value={quickPrompt}
                     onChange={(e) => setQuickPrompt(e.target.value)}
                     placeholder="Describe the electronics project you want to build..."
-                    className="h-11 flex-1"
+                    className="min-h-[44px] w-full md:flex-1 shrink-0 resize-none overflow-hidden rounded-lg border border-border-strong bg-bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent-primary focus:outline-none"
                   />
                   <select
                     value={quickBoard}
                     onChange={(e) => setQuickBoard(e.target.value)}
-                    className="h-11 rounded-lg border border-border-strong bg-bg-surface px-3 text-sm text-text-primary"
+                    className="h-11 w-full md:w-auto shrink-0 rounded-lg border border-border-strong bg-bg-surface px-3 text-sm text-text-primary"
                   >
                     {BOARDS.map((b) => (
                       <option key={b.id} value={b.id}>
@@ -175,7 +200,7 @@ export const DashboardPage: React.FC<{ projectsOnly?: boolean }> = ({ projectsOn
                       </option>
                     ))}
                   </select>
-                  <Button type="submit" size="lg" disabled={quickLoading}>
+                  <Button type="submit" size="lg" disabled={quickLoading} className="w-full md:w-auto shrink-0">
                     {quickLoading ? "Starting..." : "Generate Project"}
                   </Button>
                 </div>
@@ -229,14 +254,14 @@ export const DashboardPage: React.FC<{ projectsOnly?: boolean }> = ({ projectsOn
             <h2 className="text-lg font-semibold text-text-primary">
               {projectsOnly ? "All Projects" : "Recent Projects"}
             </h2>
-            <div className="flex items-center gap-2">
-              <div className="relative">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:flex-none">
                 <Search className="h-3.5 w-3.5 absolute left-3 top-2.5 text-text-muted" />
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search projects..."
-                  className="pl-8 h-8 w-52 text-xs"
+                  className="pl-8 h-8 w-full sm:w-52 text-xs"
                 />
               </div>
               <select
@@ -318,7 +343,7 @@ export const DashboardPage: React.FC<{ projectsOnly?: boolean }> = ({ projectsOn
                           >
                             <ArrowUpRight className="h-3.5 w-3.5" />
                           </Button>
-                          <Button variant="ghost" size="sm" onClick={(e) => handleDelete(e, p.id)}>
+                          <Button variant="ghost" size="sm" onClick={(e) => handleDelete(e, p)}>
                             <Trash2 className="h-3.5 w-3.5 text-text-muted hover:text-status-err" />
                           </Button>
                         </div>
@@ -363,6 +388,21 @@ export const DashboardPage: React.FC<{ projectsOnly?: boolean }> = ({ projectsOn
           </section>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete project?"
+        description={
+          deleteTarget
+            ? `Permanently delete "${deleteTarget.name}" and all generated schematics, firmware, simulations, and exports?`
+            : ""
+        }
+        confirmLabel="Delete project"
+        destructive
+        loading={deleting}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </GlobalLayout>
   );
 };

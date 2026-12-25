@@ -16,16 +16,30 @@ from app.schemas.api import (
     RegisterRequest,
 )
 from app.services.supabase_client import get_supabase_client
+from app.services.supabase_sync import sync_profile
 
 router = APIRouter(tags=["auth"])
 
 
+def _mask_key(val: str) -> str:
+    s = (val or "").strip()
+    if len(s) <= 8:
+        return "••••••••" if s else ""
+    return f"{s[:4]}••••{s[-4:]}"
+
+
 def _to_profile_resp(p: Profile) -> ProfileResponse:
+    # Strip raw API keys before returning profile JSON to client
+    safe_prefs = {
+        k: v
+        for k, v in (p.preferences or {}).items()
+        if k not in ("groq_api_key", "nvidia_api_key")
+    }
     return ProfileResponse(
         id=p.id,
         email=p.email,
         full_name=p.full_name,
-        preferences=p.preferences or {},
+        preferences=safe_prefs,
         created_at=p.created_at,
     )
 
@@ -46,6 +60,7 @@ def _sync_local_profile(db: Session, user_id: str, email: str, full_name: str = 
         db.add(profile)
         db.commit()
         db.refresh(profile)
+    sync_profile(profile)
     return profile
 
 
@@ -144,7 +159,64 @@ def update_profile(
     if payload.full_name is not None:
         user.full_name = payload.full_name.strip()
     if payload.preferences is not None:
-        user.preferences = {**(user.preferences or {}), **payload.preferences}
+        # Preserve stored user API keys unless updated via /profile/api-keys
+        merged = {**(user.preferences or {})}
+        for k, v in payload.preferences.items():
+            if k not in ("groq_api_key", "nvidia_api_key"):
+                merged[k] = v
+        user.preferences = merged
     db.commit()
     db.refresh(user)
+    sync_profile(user)
     return _to_profile_resp(user)
+
+
+@router.get("/profile/api-keys")
+def get_user_api_keys(user: Profile = Depends(get_current_user)):
+    """Return masked status of the user's own LLM API keys and the locked system model names."""
+    settings = get_settings()
+    prefs = user.preferences or {}
+    groq_key = str(prefs.get("groq_api_key", "") or "").strip()
+    nvidia_key = str(prefs.get("nvidia_api_key", "") or "").strip()
+    return {
+        "groq": {
+            "user_key_set": bool(groq_key),
+            "masked_preview": _mask_key(groq_key),
+            "system_model": settings.GROQ_MODEL,
+            "system_key_available": bool(settings.GROQ_API_KEY.strip()),
+        },
+        "nvidia": {
+            "user_key_set": bool(nvidia_key),
+            "masked_preview": _mask_key(nvidia_key),
+            "system_model": settings.NVIDIA_MODEL,
+            "system_key_available": bool(settings.NVIDIA_API_KEY.strip()),
+        },
+    }
+
+
+@router.put("/profile/api-keys")
+def update_user_api_keys(
+    payload: dict,
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Save or clear per-user Groq / NVIDIA API keys securely (never echoed back)."""
+    prefs = {**(user.preferences or {})}
+    if "groq_api_key" in payload:
+        val = str(payload.get("groq_api_key") or "").strip()
+        if val:
+            prefs["groq_api_key"] = val
+        else:
+            prefs.pop("groq_api_key", None)
+    if "nvidia_api_key" in payload:
+        val = str(payload.get("nvidia_api_key") or "").strip()
+        if val:
+            prefs["nvidia_api_key"] = val
+        else:
+            prefs.pop("nvidia_api_key", None)
+
+    user.preferences = prefs
+    db.commit()
+    db.refresh(user)
+    sync_profile(user)
+    return get_user_api_keys(user)

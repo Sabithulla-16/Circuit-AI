@@ -46,6 +46,14 @@ from app.services.schematic_generator import (
 )
 from app.services.simulator import run_ngspice_simulation
 from app.services.storage import read_local_file, save_local_file
+from app.services.supabase_sync import (
+    delete_project as sb_delete_project,
+    sync_export,
+    sync_firmware,
+    sync_project,
+    sync_simulation,
+    sync_validation,
+)
 from app.services.wiring_generator import generate_connections_csv, generate_wiring_data
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -117,6 +125,7 @@ def create_project(
     db.add(proj)
     db.commit()
     db.refresh(proj)
+    sync_project(proj)
 
     if payload.auto_generate:
         job = ProjectJob(project_id=proj.id, job_type="generate", status="queued", current_stage="queued", progress=0)
@@ -170,6 +179,7 @@ def update_project(
         proj.preferences = {**(proj.preferences or {}), **payload.preferences}
     db.commit()
     db.refresh(proj)
+    sync_project(proj)
     return _to_summary(proj)
 
 
@@ -178,6 +188,7 @@ def delete_project(project_id: str, user: Profile = Depends(get_current_user), d
     proj = _owned_project(db, project_id, user)
     db.delete(proj)
     db.commit()
+    sb_delete_project(project_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -417,6 +428,7 @@ def update_firmware(
     db.add(fw)
     db.commit()
     db.refresh(fw)
+    sync_firmware(fw)
     return {
         "id": fw.id,
         "version_number": fw.version_number,
@@ -440,6 +452,8 @@ def compile_firmware(project_id: str, user: Profile = Depends(get_current_user),
     fw.compile_status = res["compile_status"]
     fw.compiler_output = res["compiler_output"]
     db.commit()
+    db.refresh(fw)
+    sync_firmware(fw)
     return {
         "id": fw.id,
         "board_fqbn": fw.board_fqbn,
@@ -474,6 +488,7 @@ def run_simulation(
     db.add(sim)
     db.commit()
     db.refresh(sim)
+    sync_simulation(sim)
     return {
         "id": sim.id,
         "engine": sim.engine,
@@ -650,6 +665,7 @@ def create_export(project_id: str, user: Profile = Depends(get_current_user), db
     db.add(exp)
     db.commit()
     db.refresh(exp)
+    sync_export(exp)
     return {
         "id": exp.id,
         "filename": exp.filename,

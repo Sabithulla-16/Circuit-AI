@@ -33,6 +33,7 @@ import { AssistantPanel } from "@/components/assistant/AssistantPanel";
 import { Badge, Button, ErrorBanner } from "@/components/ui/primitives";
 import { WorkspaceContext } from "@/components/workspace/WorkspaceContext";
 import { apiRequest, downloadWithAuth } from "@/lib/api";
+import { toast } from "@/stores/toastStore";
 import { useThemeStore } from "@/stores/themeStore";
 import { cn } from "@/lib/utils";
 import type {
@@ -217,8 +218,11 @@ export const ProjectWorkspaceLayout: React.FC = () => {
         body: JSON.stringify({ source_code: source }),
       });
       qc.invalidateQueries({ queryKey: ["firmware", projectId] });
+      toast.success("Firmware saved.");
     } catch (err) {
-      setActionError(errText(err, "Failed to save firmware source."));
+      const msg = errText(err, "Failed to save firmware source.");
+      setActionError(msg);
+      toast.error(msg);
     }
   };
 
@@ -226,10 +230,16 @@ export const ProjectWorkspaceLayout: React.FC = () => {
     setActionError(null);
     setCompiling(true);
     try {
-      await apiRequest(`/projects/${projectId}/firmware/compile`, { method: "POST" });
+      const res = await apiRequest<{ compile_status: string }>(`/projects/${projectId}/firmware/compile`, {
+        method: "POST",
+      });
       qc.invalidateQueries({ queryKey: ["firmware", projectId] });
+      if (res.compile_status === "passed") toast.success("Firmware compiled successfully.");
+      else toast.warning(`Compilation finished: ${res.compile_status}`);
     } catch (err) {
-      setActionError(errText(err, "Firmware compilation request failed."));
+      const msg = errText(err, "Firmware compilation request failed.");
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setCompiling(false);
     }
@@ -239,13 +249,17 @@ export const ProjectWorkspaceLayout: React.FC = () => {
     setActionError(null);
     setSimulating(true);
     try {
-      await apiRequest(`/projects/${projectId}/simulation/run`, {
+      const res = await apiRequest<{ status: string }>(`/projects/${projectId}/simulation/run`, {
         method: "POST",
         body: JSON.stringify({ duration_ms: durationMs }),
       });
       qc.invalidateQueries({ queryKey: ["simulation", projectId] });
+      if (res.status === "completed") toast.success("Simulation completed.");
+      else toast.info(`Simulation status: ${res.status}`);
     } catch (err) {
-      setActionError(errText(err, "Simulation request failed."));
+      const msg = errText(err, "Simulation request failed.");
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setSimulating(false);
     }
@@ -258,8 +272,11 @@ export const ProjectWorkspaceLayout: React.FC = () => {
       const exp = await apiRequest<ProjectExport>(`/projects/${projectId}/export`, { method: "POST" });
       qc.invalidateQueries({ queryKey: ["exports", projectId] });
       await downloadWithAuth(`/projects/${projectId}/exports/${exp.id}/download`, exp.filename);
+      toast.success(`Exported ${exp.filename}`);
     } catch (err) {
-      setActionError(errText(err, "Failed to export project ZIP."));
+      const msg = errText(err, "Failed to export project ZIP.");
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setExporting(false);
     }
@@ -290,8 +307,11 @@ export const ProjectWorkspaceLayout: React.FC = () => {
     try {
       await apiRequest(`/projects/${projectId}/versions/${versionId}/restore`, { method: "POST" });
       onRefreshAll();
+      toast.success("Version restored as new revision.");
     } catch (err) {
-      setActionError(errText(err, "Failed to restore selected version."));
+      const msg = errText(err, "Failed to restore selected version.");
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setRestoringId(null);
     }
@@ -303,8 +323,11 @@ export const ProjectWorkspaceLayout: React.FC = () => {
     try {
       await apiRequest(`/projects/${projectId}/generate`, { method: "POST" });
       onRefreshAll();
+      toast.info("Generation pipeline restarted.");
     } catch (err) {
-      setActionError(errText(err, "Failed to restart generation pipeline."));
+      const msg = errText(err, "Failed to restart generation pipeline.");
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setRegenerating(false);
     }

@@ -356,14 +356,14 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
           <h3 className="text-sm font-semibold text-text-primary">
             Exact Pin-to-Pin Connections ({filteredConnections.length})
           </h3>
-          <div className="flex items-center gap-2">
-            <div className="relative">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-none">
               <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-text-muted" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search pin or net..."
-                className="pl-8 h-8 w-52 text-xs"
+                className="pl-8 h-8 w-full sm:w-52 text-xs"
               />
             </div>
             <Button variant="secondary" size="sm" onClick={downloadCsv}>
