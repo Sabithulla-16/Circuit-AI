@@ -6,6 +6,7 @@ import {
   Handle,
   Position,
   MarkerType,
+  ConnectionMode,
   type NodeProps,
   type Node,
   type Edge,
@@ -103,20 +104,6 @@ function HardwareNode({ data, selected }: NodeProps) {
                   }}
                 />
               )}
-              {!isBoard && (
-                <Handle
-                  type="source"
-                  position={Position.Right}
-                  id={`out-${pin}`}
-                  style={{
-                    background: pColor,
-                    width: 8,
-                    height: 8,
-                    right: -5,
-                    border: "1.5px solid var(--bg-surface)",
-                  }}
-                />
-              )}
             </div>
           );
         })}
@@ -195,20 +182,22 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
 
     // Single clean vertical column for peripherals — wires exit into the open left channel
     // so NO wire ever runs behind or across a component card!
+    const channelW = Math.max(240, wiring.edges.length * 22 + 100);
+    const periphX = 40 + 260 + channelW;
     let curY = 40;
     peripherals.forEach((n) => {
       const pinCount = ((n.data.pins as string[]) || []).length;
       const estimatedH = 108 + pinCount * 30;
       laidOut.push({
         ...(n as unknown as Node),
-        position: { x: 560, y: curY },
+        position: { x: periphX, y: curY },
         data: { ...n.data, pinColors: pinColorsByNode[n.id] || {} },
       });
       curY += estimatedH + 44;
     });
 
     return laidOut;
-  }, [wiring.nodes, pinColorsByNode]);
+  }, [wiring.nodes, wiring.edges.length, pinColorsByNode]);
 
   // Clean pin-to-pin edges with unique channel offset per connection so lines NEVER overlap
   const rfEdges: Edge[] = useMemo(() => {
@@ -330,6 +319,7 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
           nodes={rfNodes}
           edges={rfEdges}
           nodeTypes={nodeTypes}
+          connectionMode={ConnectionMode.Loose}
           fitView
           fitViewOptions={{ padding: 0.2 }}
           onNodeClick={(_, node) => {
