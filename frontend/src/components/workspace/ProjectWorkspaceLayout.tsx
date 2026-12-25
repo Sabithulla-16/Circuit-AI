@@ -333,6 +333,9 @@ export const ProjectWorkspaceLayout: React.FC = () => {
     }
   };
 
+  const simSupport = simulation?.support_level || hps?.simulation.support_level;
+  const showSimulationTab = Boolean(simSupport && simSupport !== "unsupported");
+
   const renderSidebarNav = (onSelect?: () => void) => (
     <div className="flex flex-col h-full bg-bg-surface">
       <div className="p-3.5 border-b border-border-subtle shrink-0">
@@ -357,12 +360,14 @@ export const ProjectWorkspaceLayout: React.FC = () => {
       </div>
 
       <nav className="flex-1 overflow-y-auto overscroll-contain p-2.5 space-y-4">
-        {NAV_GROUPS.map((group) => (
+        {NAV_GROUPS.map((group) => {
+          const items = group.items.filter((item) => item.to !== "simulation" || showSimulationTab);
+          return (
           <div key={group.label} className="space-y-0.5">
             <div className="px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-text-muted">
               {group.label}
             </div>
-            {group.items.map((item) => {
+            {items.map((item) => {
               const Icon = item.icon;
               return (
                 <NavLink
@@ -384,7 +389,8 @@ export const ProjectWorkspaceLayout: React.FC = () => {
               );
             })}
           </div>
-        ))}
+          );
+        })}
       </nav>
     </div>
   );

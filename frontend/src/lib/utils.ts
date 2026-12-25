@@ -9,13 +9,23 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(1024, idx)).toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
-export function formatRelativeDate(iso: string): string {
+export function formatIST(iso: string): string {
   const date = new Date(iso);
-  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
-  if (diffSec < 60) return "just now";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (Number.isNaN(date.getTime())) return iso;
+  const formatted = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(date);
+  return `${formatted.replace(/\bam\b/gi, "AM").replace(/\bpm\b/gi, "PM")} IST`;
+}
+
+export function formatRelativeDate(iso: string): string {
+  return formatIST(iso);
 }
 
 export function statusBadgeTone(status: string): string {

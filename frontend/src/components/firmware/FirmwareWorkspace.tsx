@@ -1,21 +1,24 @@
 import React, { useEffect, useState } from "react";
 import Editor from "@monaco-editor/react";
-import { Copy, Check, Download, Play, Save, Terminal } from "lucide-react";
+import { Copy, Check, Download, Play, Save, Terminal, Usb } from "lucide-react";
 import type { FirmwarePayload } from "@/types";
 import { Badge, Button } from "@/components/ui/primitives";
 import { useThemeStore } from "@/stores/themeStore";
+import { UploadBoardModal } from "@/components/firmware/UploadBoardModal";
 
 interface Props {
+  projectId: string;
   firmware: FirmwarePayload;
   onSave: (source: string) => Promise<void>;
   onCompile: () => Promise<void>;
   compiling: boolean;
 }
 
-export const FirmwareWorkspace: React.FC<Props> = ({ firmware, onSave, onCompile, compiling }) => {
+export const FirmwareWorkspace: React.FC<Props> = ({ projectId, firmware, onSave, onCompile, compiling }) => {
   const [code, setCode] = useState(firmware.source_code);
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const { theme } = useThemeStore();
 
   useEffect(() => {
@@ -79,6 +82,16 @@ export const FirmwareWorkspace: React.FC<Props> = ({ firmware, onSave, onCompile
               <Play className="h-3.5 w-3.5" />
               {compiling ? "Compiling..." : "Compile"}
             </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="hidden md:inline-flex"
+              onClick={() => setUploadOpen(true)}
+              title="Flash compiled firmware directly to your Arduino via USB (desktop Chrome/Edge/Brave)"
+            >
+              <Usb className="h-3.5 w-3.5 text-accent-primary" />
+              Upload
+            </Button>
           </div>
         </div>
 
@@ -134,6 +147,13 @@ export const FirmwareWorkspace: React.FC<Props> = ({ firmware, onSave, onCompile
           )}
         </div>
       </div>
+
+      <UploadBoardModal
+        open={uploadOpen}
+        projectId={projectId}
+        defaultFqbn={firmware.board_fqbn}
+        onClose={() => setUploadOpen(false)}
+      />
     </div>
   );
 };

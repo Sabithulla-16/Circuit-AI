@@ -7,23 +7,38 @@ from typing import Any, Dict, List
 from app.schemas.hps import HardwareProjectSpec
 
 
+def _pin_sort(p: str) -> tuple[int, str]:
+    if p == "5V":
+        return (0, p)
+    if p == "3V3":
+        return (1, p)
+    if p.startswith("A"):
+        return (2, p)
+    if p.startswith("D"):
+        return (3, f"{int(p[1:]):02d}" if p[1:].isdigit() else p)
+    if p == "GND":
+        return (5, p)
+    return (4, p)
+
+
 def generate_wiring_data(hps: HardwareProjectSpec) -> Dict[str, Any]:
-    """Build React Flow compatible nodes/edges and exact connection table strictly from HPS."""
+    """Build React Flow compatible nodes/edges and exact connection table matching schematic_generator 1:1."""
     nodes: List[Dict[str, Any]] = []
     edges: List[Dict[str, Any]] = []
 
     mcu = next((c for c in hps.components if c.category == "board"), None)
     peripherals = [c for c in hps.components if c.category != "board"]
 
-    # Unique MCU pins used
-    mcu_pins = sorted(
-        {
-            p
-            for conn in hps.connections
-            for r, p in [(conn.from_ref, conn.from_pin), (conn.to_ref, conn.to_pin)]
-            if r == "U1"
-        }
-    )
+    # Unique MCU pins used — sorted identically to schematic_generator.py
+    mcu_pins: List[str] = []
+    for conn in hps.connections:
+        if conn.from_ref == "U1" and conn.from_pin not in mcu_pins:
+            mcu_pins.append(conn.from_pin)
+        if conn.to_ref == "U1" and conn.to_pin not in mcu_pins:
+            mcu_pins.append(conn.to_pin)
+    if not mcu_pins:
+        mcu_pins = ["5V", "GND"]
+    mcu_pins.sort(key=_pin_sort)
 
     nodes.append(
         {
@@ -45,14 +60,15 @@ def generate_wiring_data(hps: HardwareProjectSpec) -> Dict[str, Any]:
     for idx, comp in enumerate(peripherals):
         col = idx % 2
         row = idx // 2
-        comp_pins = sorted(
-            {
-                p
-                for conn in hps.connections
-                for r, p in [(conn.from_ref, conn.from_pin), (conn.to_ref, conn.to_pin)]
-                if r == comp.ref_des
-            }
-        )
+        # Preserve exact pin order from hps.connections (matches schematic_generator.py 1:1)
+        comp_pins: List[str] = []
+        for conn in hps.connections:
+            if conn.from_ref == comp.ref_des and conn.from_pin not in comp_pins:
+                comp_pins.append(conn.from_pin)
+            if conn.to_ref == comp.ref_des and conn.to_pin not in comp_pins:
+                comp_pins.append(conn.to_pin)
+        if not comp_pins:
+            comp_pins = [p["name"] for p in comp.pins[:4]] or ["1", "2"]
         nodes.append(
             {
                 "id": comp.ref_des,
@@ -73,16 +89,18 @@ def generate_wiring_data(hps: HardwareProjectSpec) -> Dict[str, Any]:
         )
 
     connection_table: List[Dict[str, str]] = []
-    for conn in hps.connections:
+    for idx, conn in enumerate(hps.connections):
+        wire_num = idx + 1
         edges.append(
             {
                 "id": conn.id,
                 "source": conn.from_ref,
                 "target": conn.to_ref,
-                "label": f"{conn.from_pin} → {conn.to_pin} ({conn.net_name})",
+                "label": f"{wire_num}",
                 "animated": conn.signal_type in ("pwm", "analog", "i2c", "uart"),
                 "style": {"stroke": conn.wire_color, "strokeWidth": 2},
                 "data": {
+                    "wire_index": wire_num,
                     "net_name": conn.net_name,
                     "from_pin": conn.from_pin,
                     "to_pin": conn.to_pin,

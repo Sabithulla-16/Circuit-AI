@@ -37,6 +37,7 @@ from app.services.electrical_validator import validate_hps
 from app.services.firmware_compiler import compile_arduino_firmware
 from app.services.netlist_generator import generate_netlist_data
 from app.services.pipeline import persist_hps_artifacts, run_generation_pipeline
+from app.services.requirement_analyzer import check_prompt_scope
 from app.services.project_exporter import build_bom_csv, build_project_zip
 from app.services.schematic_generator import (
     generate_kicad_project,
@@ -109,6 +110,14 @@ def _run_pipeline_bg(project_id: str, job_id: str, user_id: str) -> None:
         db.close()
 
 
+@router.post("/check-scope")
+def check_project_scope(payload: Dict[str, Any]):
+    """Validate whether a prompt is within the supported verified component catalogue."""
+    prompt = str(payload.get("prompt") or "")
+    board_id = str(payload.get("board_id") or "arduino_uno_r3")
+    return check_prompt_scope(prompt, board_id)
+
+
 @router.post("", response_model=ProjectSummaryResponse, status_code=status.HTTP_201_CREATED)
 def create_project(
     payload: ProjectCreateRequest,
@@ -116,6 +125,13 @@ def create_project(
     user: Profile = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    scope = check_prompt_scope(payload.prompt, payload.board_id)
+    if not scope["supported"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=scope["message"],
+        )
+
     default_name = (payload.name or payload.prompt.strip()[:48]).strip() or "Untitled Hardware Project"
     proj = Project(
         user_id=user.id,
@@ -447,7 +463,12 @@ def update_firmware(
 
 
 @router.post("/{project_id}/firmware/compile")
-def compile_firmware(project_id: str, user: Profile = Depends(get_current_user), db: Session = Depends(get_db)):
+def compile_firmware(
+    project_id: str,
+    payload: Optional[Dict[str, Any]] = None,
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     _owned_project(db, project_id, user)
     fw = (
         db.query(FirmwareArtifact)
@@ -457,17 +478,20 @@ def compile_firmware(project_id: str, user: Profile = Depends(get_current_user),
     )
     if not fw:
         raise HTTPException(status_code=404, detail="Firmware not found.")
-    res = compile_arduino_firmware(fw.source_code, fw.board_fqbn)
+    target_fqbn = str((payload or {}).get("board_fqbn") or fw.board_fqbn or "arduino:avr:uno")
+    res = compile_arduino_firmware(fw.source_code, target_fqbn)
     fw.compile_status = res["compile_status"]
     fw.compiler_output = res["compiler_output"]
     db.commit()
     db.refresh(fw)
     sync_firmware(fw)
+    hex_bytes = res.get("binary_bytes")
     return {
         "id": fw.id,
-        "board_fqbn": fw.board_fqbn,
+        "board_fqbn": target_fqbn,
         "compile_status": fw.compile_status,
         "compiler_output": fw.compiler_output,
+        "hex_content": hex_bytes.decode("utf-8", errors="ignore") if hex_bytes else None,
     }
 
 

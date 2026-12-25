@@ -12,6 +12,69 @@ from app.services.llm.router import ModelRouter
 
 ALLOWED_COMPONENT_IDS = [c["id"] for c in COMPONENTS_DATA]
 
+# Patterns for hardware/platforms outside the verified low-voltage Arduino catalogue.
+_UNSUPPORTED_PATTERNS: List[Tuple[str, str]] = [
+    (r"\besp32(?:-cam|-s2|-s3|-c3)?\b", "ESP32 board"),
+    (r"\braspberry\s*pi\b|\brpi\b", "Raspberry Pi"),
+    (r"\bstm32\b|\bteensy\b|\brp2040\b|\bpico\b|\bnrf52\b|\bjetson\b|\bfpga\b|\bbeaglebone\b", "Unsupported microcontroller/SBC"),
+    (r"\barduino\s+(?:due|giga|portenta|mkr)\b", "Unsupported Arduino board family"),
+    (r"\b(?:camera|ov7670|webcam|image\s+recognition|face\s+detection|computer\s+vision|yolo|opencv)\b", "Camera / Computer Vision"),
+    (r"\b(?:gps|neo-6m|neo-7m|neo-8m|gnss)\b", "GPS module"),
+    (r"\b(?:lora|sx1278|sx1276|rfm95)\b", "LoRa radio module"),
+    (r"\b(?:rfid|rc522|mfrc522|nfc|pn532)\b", "RFID / NFC reader"),
+    (r"\bfingerprint\b|\bbarcode\s+scanner\b", "Biometric / Barcode module"),
+    (r"\b(?:stepper|nema\s*17|a4988|drv8825|uln2003|28byj)\b", "Stepper motor / driver"),
+    (r"\b(?:brushless|bldc|\besc\b|drone|quadcopter|flight\s+controller)\b", "Brushless motor / Drone"),
+    (r"\b(?:tft|hdmi|vga|e-?ink|epaper|nextion|touch\s*screen|led\s+matrix|max7219|ws2812|neopixel)\b", "Unsupported display / addressable LED strip"),
+    (r"\b(?:sd\s*card|micro\s*sd|sd\s+module)\b", "SD Card module"),
+    (r"\b(?:gsm|sim800|sim900|gprs|4g\b|lte\b|5g\b|cellular)\b", "Cellular / GSM module"),
+    (r"\b(?:zigbee|xbee|can\s*bus|mcp2515|ethernet|w5500|enc28j60)\b", "Industrial / Ethernet / Zigbee module"),
+    (r"\b(?:rtc\b|ds3231|ds1307)\b", "Real-Time Clock (RTC) module"),
+    (r"\b(?:load\s*cell|hx711|weight\s+sensor|strain\s+gauge)\b", "Load cell / HX711 scale"),
+    (r"\b(?:ph\s+sensor|ecg\b|emg\b|pulse\s+oximeter|max30102|heart\s*rate\s+sensor)\b", "Specialized medical / chemical sensor"),
+    (r"\b(?:lidar|vl53l0x|tof\s+sensor)\b", "LiDAR / Time-of-Flight sensor"),
+    (r"\b(?:mp3|dfplayer|i2s\s+audio|audio\s+amplifier|microphone\s+array|speech\s+recognition|voice\s+recognition)\b", "Audio / MP3 / Voice module"),
+    (r"\b(?:keypad|4x4\s+keypad|rotary\s+encoder|joystick|ir\s+remote)\b", "Keypad / Encoder / Joystick"),
+    (r"\b(?:solenoid|peltier|stepper)\b", "Solenoid / Peltier actuator"),
+    (r"\b(?:220\s*v|230\s*v|240\s*v|110\s*v|120\s*v|ac\s+mains|mains\s+voltage|high\s+voltage|inverter)\b", "Mains / High-voltage AC hardware"),
+    (r"\b(?:thermocouple|max6675|color\s+sensor|tcs3200|gesture\s+sensor|apds9960)\b", "Specialized sensor not in catalogue"),
+]
+
+_SUPPORTED_BOARDS = {"arduino_uno_r3", "arduino_nano_classic", "arduino_mega_2560", "arduino_leonardo"}
+
+
+def check_prompt_scope(prompt: str, board_id: str = "arduino_uno_r3") -> Dict[str, Any]:
+    """
+    Deterministically verify whether a user's prompt stays within the verified Arduino component catalogue
+    and low-voltage DC engineering scope. Returns clear details when beyond supported components.
+    """
+    p = (prompt or "").lower()
+    unsupported: List[str] = []
+
+    if board_id and board_id not in _SUPPORTED_BOARDS:
+        unsupported.append(f"Board '{board_id}' (only Arduino Uno R3, Nano Classic, Mega 2560, and Leonardo are supported)")
+
+    for pattern, label in _UNSUPPORTED_PATTERNS:
+        if re.search(pattern, p):
+            if label not in unsupported:
+                unsupported.append(label)
+
+    if unsupported:
+        items_str = ", ".join(unsupported)
+        return {
+            "supported": False,
+            "unsupported_items": unsupported,
+            "message": (
+                f"This idea goes beyond the currently supported components: {items_str}. "
+                "Please revise your prompt to use supported low-voltage Arduino parts "
+                "(Uno/Nano/Mega/Leonardo with sensors like LDR, Soil Moisture, HC-SR04, IR, DHT11/22, "
+                "DS18B20, PIR, MQ-2, BMP280, MPU6050, Rain, Sound, Flame, Potentiometer; displays like "
+                "OLED SSD1306 or LCD 16x2; actuators like LED, RGB LED, Servo, Relay, DC Motor/L298N, Buzzer; "
+                "and HC-05 Bluetooth or ESP8266 ESP-01 Wi-Fi)."
+            ),
+        }
+    return {"supported": True, "unsupported_items": [], "message": "Prompt is within supported component scope."}
+
 
 def _deterministic_analyze(prompt: str, answers: Dict[str, Any]) -> Dict[str, Any]:
     """Reliable keyword-based requirement extraction when LLM keys are absent or as validation baseline."""
@@ -213,6 +276,8 @@ async def analyze_requirements(
     system_msg = (
         "You are a hardware requirements extraction engine. Extract structured JSON from the user's Arduino project description.\n"
         f"ONLY choose component IDs from this verified catalogue list: {json.dumps(ALLOWED_COMPONENT_IDS)}.\n"
+        "IMPORTANT: Include EVERY component, sensor, actuator, display, communication module, and manual control explicitly requested by the user. "
+        "Do NOT omit or silently swap parts the user asked for.\n"
         "NEVER invent component specs, pin numbers, or electrical limits.\n"
         "Return JSON with keys: name (string), description (string), selected_component_ids (array of strings), "
         "requirements (array of {category, description}), functional_rules (array of {trigger, condition, action}), "
@@ -240,13 +305,43 @@ async def analyze_requirements(
         parsed = json.loads(raw_text)
 
         valid_ids = [cid for cid in parsed.get("selected_component_ids", []) if cid in ALLOWED_COMPONENT_IDS]
+        # Preserve explicitly requested parts from prompt (never silently drop user-specified components)
+        pl = prompt.lower()
+        explicit_map = [
+            (("water pump", "pump"), "dc_motor_5v"),
+            (("relay",), "relay_module_5v"),
+            (("dht22", "am2302"), "dht22"),
+            (("dht11",), "dht11"),
+            (("hc-sr04", "ultrasonic"), "hc_sr04"),
+            (("oled", "ssd1306"), "oled_ssd1306_i2c"),
+            (("lcd",), "lcd_16x2_i2c"),
+            (("servo", "sg90"), "servo_sg90"),
+            (("buzzer",), "buzzer_active_5v"),
+            (("bluetooth", "hc-05"), "hc_05"),
+            (("wifi", "wi-fi", "esp8266"), "esp8266_esp01"),
+            (("pir", "hc-sr501", "motion sensor"), "pir_hc_sr501"),
+            (("mq2", "mq-2", "gas sensor"), "mq2_gas_sensor"),
+            (("bmp280", "pressure sensor"), "bmp280_i2c"),
+            (("mpu6050", "gyro", "accelerometer"), "mpu6050_i2c"),
+            (("ds18b20",), "ds18b20_temp"),
+            (("potentiometer", "pot "), "potentiometer_10k"),
+            (("rgb led",), "rgb_led_5mm"),
+            (("rain sensor",), "rain_sensor_module"),
+            (("sound sensor",), "sound_sensor_module"),
+            (("flame sensor",), "flame_sensor_module"),
+            (("l298n", "4-wheel", "4 wheel", "rover", "robot car"), "l298n_driver"),
+            (("manual override", "push button", "button"), "push_button"),
+        ]
+        for keywords, cid in explicit_map:
+            if cid in ALLOWED_COMPONENT_IDS and any(k in pl for k in keywords) and cid not in valid_ids:
+                if cid == "lcd_16x2_i2c" and "lcd_16x2_parallel" in valid_ids:
+                    continue
+                valid_ids.append(cid)
         # Ensure LED always has a series resistor and LDR always has a 10k pull-down
         if "led_5mm_yellow" in valid_ids and not any(r in valid_ids for r in ("resistor_220", "resistor_330")):
             valid_ids.append("resistor_220")
         if "ldr_gl5528" in valid_ids and "resistor_10k" not in valid_ids:
             valid_ids.append("resistor_10k")
-        if any(k in prompt.lower() for k in ("water pump", "pump")) and "dc_motor_5v" not in valid_ids:
-            valid_ids.append("dc_motor_5v")
         if not valid_ids:
             valid_ids = baseline["selected_component_ids"]
 

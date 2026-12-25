@@ -1,5 +1,5 @@
 import React from "react";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import {
   AlertTriangle,
   Archive,
@@ -118,6 +118,8 @@ export const GenerationProgressCard: React.FC = () => {
 
 function useReadyGuard() {
   const ctx = useWorkspace();
+  // When opening a project initially, show a clean loading spinner — never flash the pipeline progress card.
+  if (!ctx.project) return { ...ctx, fallback: <LoadingState label="Loading project..." /> };
   if (!ctx.ready) return { ...ctx, fallback: <GenerationProgressCard /> };
   return { ...ctx, fallback: null };
 }
@@ -156,7 +158,9 @@ export const OverviewView: React.FC = () => {
             label: "Power (Typ / Peak)",
             value: `${hps.power_requirements.estimated_typical_ma} / ${hps.power_requirements.estimated_peak_ma} mA`,
           },
-          { label: "Simulation", value: simulation?.support_level || hps.simulation.support_level },
+          (simulation?.support_level || hps.simulation.support_level) !== "unsupported"
+            ? { label: "Simulation", value: simulation?.support_level || hps.simulation.support_level }
+            : { label: "Logic Voltage", value: `${hps.project.logic_voltage}V DC` },
         ].map((m) => (
           <Card key={m.label} className="p-4">
             <div className="text-xs text-text-secondary">{m.label}</div>
@@ -504,7 +508,7 @@ export const ValidationView: React.FC = () => {
 };
 
 export const FirmwareView: React.FC = () => {
-  const { fallback, firmware, onSaveFirmware, onCompile, compiling } = useReadyGuard();
+  const { fallback, projectId, firmware, onSaveFirmware, onCompile, compiling } = useReadyGuard();
   if (fallback) return fallback;
   if (!firmware) return <LoadingState label="Loading firmware editor..." />;
 
@@ -513,10 +517,11 @@ export const FirmwareView: React.FC = () => {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-text-primary">Firmware Editor</h1>
         <p className="text-sm text-text-secondary">
-          Edit and compile Arduino C++ firmware generated from canonical HPS pin definitions.
+          Edit, compile, and flash Arduino C++ firmware generated from canonical HPS pin definitions.
         </p>
       </div>
       <FirmwareWorkspace
+        projectId={projectId}
         firmware={firmware}
         onSave={onSaveFirmware}
         onCompile={onCompile}
@@ -580,6 +585,9 @@ export const SimulationView: React.FC = () => {
   const { fallback, simulation, onRunSim, simulating } = useReadyGuard();
   if (fallback) return fallback;
   if (!simulation) return <LoadingState label="Loading simulation workspace..." />;
+  if (simulation.support_level === "unsupported") {
+    return <Navigate to="../overview" replace />;
+  }
 
   return (
     <div className="space-y-4">

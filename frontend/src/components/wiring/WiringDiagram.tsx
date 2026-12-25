@@ -28,6 +28,7 @@ interface HardwareNodeData {
   current_ma?: string;
   pins: string[];
   pinColors?: Record<string, string>;
+  pinNets?: Record<string, string>;
 }
 
 function HardwareNode({ data, selected }: NodeProps) {
@@ -87,8 +88,8 @@ function HardwareNode({ data, selected }: NodeProps) {
                 />
                 {pin}
               </span>
-              <span className="text-[9.5px] text-text-muted uppercase">
-                {pin === "GND" ? "GND" : pin === "5V" || pin === "3V3" || pin === "VCC" ? "PWR" : "SIG"}
+              <span className="text-[9.5px] font-mono truncate max-w-[120px] text-right" style={{ color: pColor }}>
+                {d.pinNets?.[pin] || (pin === "GND" ? "GND" : pin === "5V" || pin === "3V3" || pin === "VCC" ? "PWR" : "SIG")}
               </span>
               {isBoard && (
                 <Handle
@@ -147,22 +148,31 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
     });
   }, [wiring.connections, query, selectedRef]);
 
-  // Compute pin color map per node
-  const pinColorsByNode = useMemo(() => {
-    const map: Record<string, Record<string, string>> = {};
+  // Compute pin color & net name maps per node (matching Circuit Designer SVG 1:1)
+  const { pinColorsByNode, pinNetsByNode } = useMemo(() => {
+    const colors: Record<string, Record<string, string>> = {};
+    const nets: Record<string, Record<string, string>> = {};
     for (const edge of wiring.edges) {
       const stroke = (edge.style?.stroke as string) || "#38bdf8";
-      const d = (edge.data || {}) as { from_pin?: string; to_pin?: string };
+      const d = (edge.data || {}) as { from_pin?: string; to_pin?: string; net_name?: string };
       if (d.from_pin) {
-        map[edge.source] = map[edge.source] || {};
-        map[edge.source][d.from_pin] = stroke;
+        colors[edge.source] = colors[edge.source] || {};
+        colors[edge.source][d.from_pin] = stroke;
+        if (d.net_name) {
+          nets[edge.source] = nets[edge.source] || {};
+          nets[edge.source][d.from_pin] = d.net_name;
+        }
       }
       if (d.to_pin) {
-        map[edge.target] = map[edge.target] || {};
-        map[edge.target][d.to_pin] = stroke;
+        colors[edge.target] = colors[edge.target] || {};
+        colors[edge.target][d.to_pin] = stroke;
+        if (d.net_name) {
+          nets[edge.target] = nets[edge.target] || {};
+          nets[edge.target][d.to_pin] = d.net_name;
+        }
       }
     }
-    return map;
+    return { pinColorsByNode: colors, pinNetsByNode: nets };
   }, [wiring.edges]);
 
   // Clean vertical staggered layout with generous gaps so wires never cross over node headers or overlap
@@ -176,7 +186,11 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
       laidOut.push({
         ...(mcu as unknown as Node),
         position: { x: 40, y: Math.max(60, (peripherals.length * 105) / 2 - mcuPins * 16) },
-        data: { ...mcu.data, pinColors: pinColorsByNode[mcu.id] || {} },
+        data: {
+          ...mcu.data,
+          pinColors: pinColorsByNode[mcu.id] || {},
+          pinNets: pinNetsByNode[mcu.id] || {},
+        },
       });
     }
 
@@ -191,19 +205,24 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
       laidOut.push({
         ...(n as unknown as Node),
         position: { x: periphX, y: curY },
-        data: { ...n.data, pinColors: pinColorsByNode[n.id] || {} },
+        data: {
+          ...n.data,
+          pinColors: pinColorsByNode[n.id] || {},
+          pinNets: pinNetsByNode[n.id] || {},
+        },
       });
       curY += estimatedH + 44;
     });
 
     return laidOut;
-  }, [wiring.nodes, wiring.edges.length, pinColorsByNode]);
+  }, [wiring.nodes, wiring.edges.length, pinColorsByNode, pinNetsByNode]);
 
-  // Clean pin-to-pin edges with unique channel offset per connection so lines NEVER overlap
+  // Clean pin-to-pin edges with unique channel offset & wire index matching Circuit Designer 1:1
   const rfEdges: Edge[] = useMemo(() => {
     return wiring.edges.map((edge, idx) => {
-      const d = (edge.data || {}) as { from_pin?: string; to_pin?: string; net_name?: string };
+      const d = (edge.data || {}) as { from_pin?: string; to_pin?: string; net_name?: string; wire_index?: number };
       const stroke = (edge.style?.stroke as string) || "#38bdf8";
+      const wireNum = d.wire_index ?? idx + 1;
       const isHighlighted =
         activeEdgeId === edge.id ||
         (!activeEdgeId && (!selectedRef || edge.source === selectedRef || edge.target === selectedRef));
@@ -224,6 +243,21 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
         target: tgtNode,
         sourceHandle: srcPin ? (peripheralToPeripheral ? `in-${srcPin}` : `out-${srcPin}`) : undefined,
         targetHandle: tgtPin ? `in-${tgtPin}` : undefined,
+        label: String(wireNum),
+        labelStyle: {
+          fill: stroke,
+          fontWeight: 700,
+          fontSize: 10,
+          fontFamily: "ui-monospace, SFMono-Regular, monospace",
+        },
+        labelBgStyle: {
+          fill: "var(--bg-surface)",
+          stroke,
+          strokeWidth: 1,
+          fillOpacity: isHighlighted ? 0.96 : 0.35,
+        },
+        labelBgPadding: [4, 2] as [number, number],
+        labelBgBorderRadius: 10,
         type: "smoothstep",
         animated: isHighlighted && Boolean(edge.animated),
         markerEnd: {

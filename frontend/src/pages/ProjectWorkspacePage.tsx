@@ -620,6 +620,7 @@ export const ProjectWorkspacePage: React.FC = () => {
 
               {ready && firmware && active === "firmware" && (
                 <FirmwareWorkspace
+                  projectId={projectId}
                   firmware={firmware}
                   onSave={handleSaveFirmware}
                   onCompile={handleCompile}
