@@ -1,45 +1,45 @@
 @tailwind base;
-@tailwind components;
 @tailwind utilities;
+@tailwind components;
 
 :root {
-  /* Light mode — Blueprint Vellum Drafting Sheet */
-  --bg-base: #f4f6f9;
+  /* Arctic White — Default Theme (Stitch Design Spec) */
+  --bg-base: #f7f9fc;
   --bg-surface: #ffffff;
-  --bg-elevated: #edf1f6;
-  --bg-hover: #e2e8f0;
-  --border-subtle: #d5dde7;
-  --border-strong: #b6c2d1;
-  --text-primary: #0f1b2d;
-  --text-secondary: #334357;
-  --text-muted: #566579;
-  --accent-primary: #175cd3;
-  --accent-hover: #1849a9;
-  --accent-soft: #e8f0fe;
-  --accent-copper: #b54708;
-  --status-pass: #067647;
-  --status-warn: #b54708;
-  --status-err: #b42318;
+  --bg-elevated: #eff3f8;
+  --bg-hover: #e6ecf5;
+  --border-subtle: #e1e7ef;
+  --border-strong: #c9d4e3;
+  --text-primary: #182235;
+  --text-secondary: #68768a;
+  --text-muted: #7a889b;
+  --accent-primary: #3867f5;
+  --accent-hover: #2955d9;
+  --accent-soft: #edf2ff;
+  --accent-copper: #13b8ce;
+  --status-pass: #169b70;
+  --status-warn: #d99224;
+  --status-err: #dc525f;
 }
 
 .dark {
-  /* Dark mode — Anodized Solder-Mask Cobalt & ENIG Brass */
-  --bg-base: #0d131a;
-  --bg-surface: #131b24;
-  --bg-elevated: #1a2430;
-  --bg-hover: #223040;
-  --border-subtle: #243242;
-  --border-strong: #35475c;
-  --text-primary: #ecf2f9;
-  --text-secondary: #b5c3d3;
-  --text-muted: #7f92a8;
-  --accent-primary: #3b82f6;
-  --accent-hover: #60a5fa;
-  --accent-soft: rgba(59, 130, 246, 0.14);
-  --accent-copper: #f0b429;
-  --status-pass: #2ea043;
-  --status-warn: #d29922;
-  --status-err: #f85149;
+  /* Dark Mode — Deep Navy/Charcoal preserving identical hierarchy */
+  --bg-base: #0c111d;
+  --bg-surface: #121926;
+  --bg-elevated: #192233;
+  --bg-hover: #212d42;
+  --border-subtle: #243044;
+  --border-strong: #34445e;
+  --text-primary: #edf2fa;
+  --text-secondary: #98a8be;
+  --text-muted: #7b8da6;
+  --accent-primary: #4f7cff;
+  --accent-hover: #6c92ff;
+  --accent-soft: rgba(79, 124, 255, 0.14);
+  --accent-copper: #22d3ee;
+  --status-pass: #22c58b;
+  --status-warn: #f0a830;
+  --status-err: #f06572;
 }
 
 @layer base {
@@ -49,15 +49,9 @@
     height: 100%;
     background-color: var(--bg-base);
     color: var(--text-primary);
-    font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-  }
-
-  h1,
-  h2,
-  h3 {
-    font-family: "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif;
   }
 
   ::selection {
@@ -80,8 +74,8 @@
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -90,7 +84,7 @@
 
 ::-webkit-scrollbar-thumb {
   background: var(--border-strong);
-  border-radius: 4px;
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {

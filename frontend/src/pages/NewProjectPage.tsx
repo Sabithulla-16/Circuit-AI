@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, Cpu } from "lucide-react";
-import { AppLayout } from "@/components/layout/AppLayout";
+import { GlobalLayout } from "@/components/layout/GlobalLayout";
 import { apiRequest } from "@/lib/api";
 import type { ProjectSummary } from "@/types";
-import { Button, Input, Textarea } from "@/components/ui/primitives";
+import { Button, Card, ErrorBanner, Input, Textarea } from "@/components/ui/primitives";
 
 const BOARDS = [
   { id: "arduino_uno_r3", name: "Arduino Uno R3", detail: "ATmega328P · 5V · 14D / 6A" },
@@ -15,7 +15,7 @@ const BOARDS = [
 
 export const NewProjectPage: React.FC = () => {
   const [params] = useSearchParams();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(params.get("name") || "");
   const [prompt, setPrompt] = useState(
     params.get("prompt") ||
       "Create an automatic streetlight system using Arduino Uno and an LDR. Turn on an LED when the surrounding environment becomes dark."
@@ -25,10 +25,9 @@ export const NewProjectPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitProject = async (autoGenerate: boolean) => {
     if (prompt.trim().length < 10) {
-      setError("Please describe your hardware project in at least 10 characters.");
+      setError("Describe your electronics project in at least 10 characters.");
       return;
     }
     setError(null);
@@ -41,10 +40,10 @@ export const NewProjectPage: React.FC = () => {
           prompt: prompt.trim(),
           platform: "arduino",
           board_id: boardId,
-          auto_generate: true,
+          auto_generate: autoGenerate,
         }),
       });
-      navigate(`/projects/${proj.id}`);
+      navigate(`/projects/${proj.id}/overview`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create project.");
     } finally {
@@ -53,21 +52,23 @@ export const NewProjectPage: React.FC = () => {
   };
 
   return (
-    <AppLayout>
+    <GlobalLayout breadcrumb="Create New Project">
       <div className="max-w-3xl mx-auto space-y-6">
-        <div className="border-b border-border-subtle pb-4">
-          <h1 className="text-2xl font-bold tracking-tight text-text-primary">Create Hardware Project</h1>
+        <div>
+          <h1 className="text-[28px] font-semibold tracking-tight text-text-primary">
+            Create New Project
+          </h1>
           <p className="mt-1 text-sm text-text-secondary">
-            Describe your circuit in natural language. Prompt-to-Circuit AI builds the canonical HPS, schematic,
-            wiring graph, BOM, firmware, and validation report.
+            Describe how your circuit should work. We will generate requirements, schematic, wiring diagram,
+            BOM, firmware, validation report, and assembly instructions.
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-              Project Name (Optional)
-            </label>
+        {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+        <Card className="p-6 space-y-6">
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-text-secondary">Project Name (optional)</label>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -76,63 +77,64 @@ export const NewProjectPage: React.FC = () => {
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-              Target Board
-            </label>
+            <label className="text-xs font-semibold text-text-secondary">Idea Description</label>
+            <Textarea
+              rows={6}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Describe how your electronics project should work. Mention sensors, outputs, automation logic, and expected behavior..."
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-text-secondary">Hardware Board</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {BOARDS.map((b) => (
                 <button
                   key={b.id}
                   type="button"
                   onClick={() => setBoardId(b.id)}
-                  className={`flex items-start gap-3 rounded-md border p-3.5 text-left transition-colors ${
+                  className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
                     boardId === b.id
                       ? "border-accent-primary bg-accent-soft"
                       : "border-border-subtle bg-bg-surface hover:border-border-strong"
                   }`}
                 >
                   <Cpu
-                    className={`h-4 w-4 mt-0.5 ${boardId === b.id ? "text-accent-primary" : "text-text-muted"}`}
+                    className={`h-4 w-4 mt-0.5 ${
+                      boardId === b.id ? "text-accent-primary" : "text-text-muted"
+                    }`}
                   />
                   <div>
                     <div className="text-sm font-semibold text-text-primary">{b.name}</div>
-                    <div className="text-xs font-mono text-text-muted">{b.detail}</div>
+                    <div className="text-xs font-mono text-text-secondary">{b.detail}</div>
                   </div>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-              Hardware Description
-            </label>
-            <Textarea
-              rows={7}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Example: Create an automatic irrigation system using Arduino Uno. Monitor soil moisture and automatically turn on a water pump when the soil becomes dry. Show the moisture level and provide manual control."
-              required
-            />
-          </div>
-
-          {error && (
-            <div className="rounded border border-status-err/40 bg-status-err/10 px-3 py-2 text-xs text-status-err">
-              {error}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-border-subtle">
-            <Button type="button" variant="secondary" onClick={() => navigate("/dashboard")}>
-              Cancel
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-border-subtle">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => submitProject(false)}
+            >
+              Save as Draft
             </Button>
-            <Button type="submit" size="lg" disabled={submitting}>
-              {submitting ? "Starting pipeline..." : "Generate Complete Project"}
+            <Button
+              type="button"
+              size="lg"
+              disabled={submitting}
+              onClick={() => submitProject(true)}
+            >
+              {submitting ? "Starting pipeline..." : "Generate Circuit"}
               <ArrowRight className="h-4 w-4" />
             </Button>
           </div>
-        </form>
+        </Card>
       </div>
-    </AppLayout>
+    </GlobalLayout>
   );
 };

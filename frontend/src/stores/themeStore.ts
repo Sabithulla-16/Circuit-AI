@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-type Theme = "dark" | "light";
+type Theme = "light" | "dark";
 
 interface ThemeState {
   theme: Theme;
@@ -21,10 +21,10 @@ function applyTheme(theme: Theme) {
 export const useThemeStore = create<ThemeState>()(
   persist(
     (set) => ({
-      theme: "dark",
+      theme: "light", // Arctic White default per docs/design-spec.md
       toggleTheme: () =>
         set((state) => {
-          const next = state.theme === "dark" ? "light" : "dark";
+          const next = state.theme === "light" ? "dark" : "light";
           applyTheme(next);
           return { theme: next };
         }),
@@ -34,9 +34,9 @@ export const useThemeStore = create<ThemeState>()(
       },
     }),
     {
-      name: "p2c-theme",
+      name: "p2c-theme-v2",
       onRehydrateStorage: () => (state) => {
-        applyTheme(state?.theme ?? "dark");
+        applyTheme(state?.theme ?? "light");
       },
     }
   )
