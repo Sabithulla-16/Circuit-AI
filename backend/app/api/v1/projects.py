@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 
 from app.api.deps import AuthUser, get_current_user
 from app.core.config import get_settings
@@ -236,64 +234,6 @@ def project_status(project_id: str, user: AuthUser = Depends(get_current_user)):
             for e in events
         ],
     }
-
-
-@router.get("/{project_id}/events")
-async def stream_project_events(
-    project_id: str,
-    request: Request,
-    after_id: int = Query(default=0),
-    user: AuthUser = Depends(get_current_user),
-):
-    """Real Server-Sent Events (SSE) stream of persisted project_events + job status."""
-    _owned_project(project_id, user)
-
-    async def event_generator():
-        cursor = after_id
-        terminal = {"completed", "failed", "cancelled", "awaiting_clarification"}
-        for _ in range(180):  # max ~3 minutes per connection
-            if await request.is_disconnected():
-                break
-            try:
-                new_events = repo.list_events(project_id, limit=50, after_id=cursor)
-                for ev in new_events:
-                    cursor = max(cursor, int(ev["id"]))
-                    payload = {
-                        "id": ev["id"],
-                        "stage": ev["stage"],
-                        "level": ev["level"],
-                        "message": ev["message"],
-                        "created_at": ev["created_at"],
-                    }
-                    yield f"event: progress\ndata: {json.dumps(payload)}\n\n"
-
-                job = repo.get_latest_job(project_id)
-                proj = repo.get_project(project_id)
-                if proj:
-                    status_payload = {
-                        "status": proj["status"],
-                        "progress": job["progress"] if job else 0,
-                        "current_stage": job["current_stage"] if job else proj["status"],
-                        "last_error": proj.get("last_error"),
-                    }
-                    yield f"event: status\ndata: {json.dumps(status_payload)}\n\n"
-                    if proj["status"] in terminal:
-                        yield f"event: done\ndata: {json.dumps(status_payload)}\n\n"
-                        break
-            except SupabaseError as exc:
-                yield f"event: error\ndata: {json.dumps({'detail': str(exc)})}\n\n"
-                break
-            await asyncio.sleep(1.0)
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
 
 
 @router.post("/{project_id}/cancel")
