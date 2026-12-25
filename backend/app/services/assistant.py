@@ -21,6 +21,7 @@ async def handle_assistant_message(
     user_message: str,
     user_id: str,
     apply_changes: bool = True,
+    user_keys: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, Optional[str], Optional[int], str, str]:
     """
     Answer engineering questions using the canonical HPS, or apply requested hardware revisions
@@ -99,7 +100,7 @@ async def handle_assistant_message(
         return reply, summary, next_ver, "deterministic-hps", "revision-engine"
 
     # Try LLM for contextual explanation when configured
-    router = ModelRouter()
+    router = ModelRouter(user_keys=user_keys)
     if router.any_configured():
         hps_compact = {
             "project": hps.project.model_dump(),

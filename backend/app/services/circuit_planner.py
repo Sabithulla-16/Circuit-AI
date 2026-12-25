@@ -207,6 +207,63 @@ def plan_circuit(
             pin_defs["WIFI_TX_PIN"] = tx
             libraries.append("SoftwareSerial")
 
+        elif cid in ("pir_hc_sr501", "sound_sensor_module", "flame_sensor_module"):
+            pin = allocator.allocate_digital(ref, "OUT", "digital")
+            key_prefix = "PIR" if "pir" in cid else ("SOUND" if "sound" in cid else "FLAME")
+            add_conn("VCC_5V", "U1", "5V", ref, "VCC", "power", "#ef4444")
+            add_conn("GND", ref, "GND", "U1", "GND", "ground", "#64748b")
+            add_conn(f"{key_prefix}_OUT", ref, "OUT", "U1", pin, "digital", "#06b6d4")
+            pin_defs[f"{key_prefix}_PIN"] = pin
+
+        elif cid in ("mq2_gas_sensor", "rain_sensor_module"):
+            pin = allocator.allocate_analog(ref, "AOUT", "analog")
+            key_prefix = "MQ2_GAS" if "mq2" in cid else "RAIN"
+            add_conn("VCC_5V", "U1", "5V", ref, "VCC", "power", "#ef4444")
+            add_conn("GND", ref, "GND", "U1", "GND", "ground", "#64748b")
+            add_conn(f"{key_prefix}_AOUT", ref, "AOUT", "U1", pin, "analog", "#f59e0b")
+            pin_defs[f"{key_prefix}_PIN"] = pin
+
+        elif cid == "potentiometer_10k":
+            pin = allocator.allocate_analog(ref, "WIPER", "analog")
+            add_conn("VCC_5V", "U1", "5V", ref, "VCC", "power", "#ef4444")
+            add_conn("GND", ref, "GND", "U1", "GND", "ground", "#64748b")
+            add_conn("POT_WIPER", ref, "WIPER", "U1", pin, "analog", "#eab308")
+            pin_defs["POT_PIN"] = pin
+
+        elif cid == "ds18b20_temp":
+            pin = allocator.allocate_digital(ref, "DQ", "digital")
+            add_conn("VCC_5V", "U1", "5V", ref, "VCC", "power", "#ef4444")
+            add_conn("GND", ref, "GND", "U1", "GND", "ground", "#64748b")
+            add_conn("ONEWIRE_DQ", ref, "DQ", "U1", pin, "digital", "#14b8a6", "Add 4.7kΩ pull-up resistor between DQ and 5V")
+            pin_defs["DS18B20_PIN"] = pin
+            libraries.extend(["OneWire", "DallasTemperature"])
+
+        elif cid in ("bmp280_i2c", "mpu6050_i2c"):
+            i2c = allocator.reserve_i2c(ref)
+            rail = "3V3" if cid == "bmp280_i2c" else "5V"
+            add_conn(f"VCC_{rail}", "U1", rail, ref, "VCC", "power", "#f97316" if rail == "3V3" else "#ef4444")
+            add_conn("GND", ref, "GND", "U1", "GND", "ground", "#64748b")
+            add_conn("I2C_SDA", "U1", i2c["SDA"], ref, "SDA", "i2c", "#38bdf8", "Shared I2C data line")
+            add_conn("I2C_SCL", "U1", i2c["SCL"], ref, "SCL", "i2c", "#818cf8", "Shared I2C clock line")
+            pin_defs["I2C_SDA_PIN"] = i2c["SDA"]
+            pin_defs["I2C_SCL_PIN"] = i2c["SCL"]
+            if cid == "bmp280_i2c":
+                libraries.extend(["Adafruit BMP280 Library", "Adafruit Unified Sensor"])
+            else:
+                libraries.extend(["Adafruit MPU6050", "Adafruit Unified Sensor"])
+
+        elif cid == "rgb_led_5mm":
+            r_pin = allocator.allocate_pwm(ref, "R", "pwm")
+            g_pin = allocator.allocate_pwm(ref, "G", "pwm")
+            b_pin = allocator.allocate_pwm(ref, "B", "pwm")
+            add_conn("RGB_R", "U1", r_pin, ref, "R", "pwm", "#ef4444", "Use 220Ω series resistor")
+            add_conn("RGB_G", "U1", g_pin, ref, "G", "pwm", "#22c55e", "Use 220Ω series resistor")
+            add_conn("RGB_B", "U1", b_pin, ref, "B", "pwm", "#38bdf8", "Use 220Ω series resistor")
+            add_conn("GND", ref, "K", "U1", "GND", "ground", "#64748b")
+            pin_defs["RGB_R_PIN"] = r_pin
+            pin_defs["RGB_G_PIN"] = g_pin
+            pin_defs["RGB_B_PIN"] = b_pin
+
     # Power budget
     typ_ma = sum(c.typical_current_ma for c in components)
     peak_ma = sum(c.max_current_ma for c in components if c.category != "board") + 50.0

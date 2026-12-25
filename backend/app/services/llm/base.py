@@ -39,6 +39,7 @@ class LLMProvider(ABC):
         temperature: float = 0.2,
         max_tokens: int = 1500,
         json_mode: bool = False,
+        api_key_override: Optional[str] = None,
     ) -> LLMResponse:
         raise NotImplementedError
 

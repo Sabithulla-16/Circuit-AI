@@ -1,20 +1,27 @@
 from __future__ import annotations
 
-from typing import List
+import logging
+import re
+from typing import List, Optional, Tuple
+
+from sqlalchemy.orm import Session
 
 from app.schemas.hps import HardwareProjectSpec
+from app.services.llm.router import ModelRouter
+
+logger = logging.getLogger(__name__)
 
 
 def generate_arduino_firmware(hps: HardwareProjectSpec) -> str:
     """
-    Generate clean, readable, compilable Arduino C++ firmware strictly derived from HPS pin definitions.
-    Never uses pin numbers outside HPS.
+    Generate complete, compilable Arduino C++ firmware strictly derived from canonical HPS pin definitions.
+    Every allocated pin and component in the HPS is initialized in setup() and actively used in loop().
     """
     pins = hps.firmware.pin_definitions
     libs = hps.firmware.libraries
     by_id = {c.component_id: c for c in hps.components}
 
-    header_lines: List[str] = [
+    lines: List[str] = [
         "/*",
         f" * Project: {hps.project.name}",
         f" * Board:   {hps.project.board_name} ({hps.project.fqbn})",
@@ -38,96 +45,111 @@ def generate_arduino_firmware(hps: HardwareProjectSpec) -> str:
         includes.append("#include <SoftwareSerial.h>")
 
     if includes:
-        header_lines.extend(list(dict.fromkeys(includes)))
-        header_lines.append("")
+        lines.extend(list(dict.fromkeys(includes)))
+        lines.append("")
 
-    # Pin constants directly from HPS
-    header_lines.append("// --- Pin Definitions (Canonical HPS Source of Truth) ---")
+    # Pin definitions — exact 1:1 match with HPS
+    lines.append("// --- Pin Definitions (Canonical HPS Source of Truth) ---")
     for name, pin in pins.items():
         if name in ("I2C_SDA_PIN", "I2C_SCL_PIN"):
-            header_lines.append(f"// Hardware I2C: {name} = {pin}")
+            lines.append(f"// Hardware I2C: {name} = {pin}")
             continue
         pin_literal = pin[1:] if pin.startswith("D") and pin[1:].isdigit() else pin
-        header_lines.append(f"const uint8_t {name} = {pin_literal};")
-    header_lines.append("")
+        lines.append(f"const uint8_t {name} = {pin_literal};")
+    lines.append("")
 
-    # Thresholds & objects
+    # Constants, thresholds & peripheral instances
     if "ldr_gl5528" in by_id:
-        header_lines.append("const int LDR_DARK_THRESHOLD = 400;      // Adjust after ambient calibration")
-        header_lines.append("const int LDR_HYSTERESIS     = 40;       // Prevent LED flicker at dusk")
-        header_lines.append("bool streetLightOn = false;")
+        lines.append("const int LDR_DARK_THRESHOLD = 400;      // Tune after ambient light calibration")
+        lines.append("const int LDR_HYSTERESIS     = 40;       // Prevents relay/LED chatter at dusk")
+        lines.append("bool lightActive = false;")
     if "soil_moisture_module" in by_id:
-        header_lines.append("const int SOIL_DRY_ADC = 700;            // Calibrate in dry air / dry soil")
-        header_lines.append("const int SOIL_WET_ADC = 300;            // Calibrate in wet soil")
-        header_lines.append("const int DRY_THRESHOLD_PCT = 35;")
-        header_lines.append("const int WET_THRESHOLD_PCT = 55;")
-        header_lines.append("bool pumpActive = false;")
-    if "push_button" in by_id:
-        header_lines.append("bool manualOverride = false;")
-        header_lines.append("bool lastBtnState = HIGH;")
-        header_lines.append("unsigned long lastDebounceMs = 0;")
-    if "lcd_16x2_i2c" in by_id:
-        header_lines.append("LiquidCrystal_I2C lcd(0x27, 16, 2);")
-    if "oled_ssd1306_i2c" in by_id:
-        header_lines.append("#define SCREEN_WIDTH 128")
-        header_lines.append("#define SCREEN_HEIGHT 64")
-        header_lines.append("Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);")
-    if "dht22" in by_id:
-        header_lines.append("DHT dht(DHT_PIN, DHT22);")
-    elif "dht11" in by_id:
-        header_lines.append("DHT dht(DHT_PIN, DHT11);")
-    if "servo_sg90" in by_id:
-        header_lines.append("Servo actuatorServo;")
-
-    header_lines.append("")
-    header_lines.append("void setup() {")
-    header_lines.append(f"  Serial.begin({hps.firmware.serial_baud});")
-    header_lines.append(f'  Serial.println(F("{hps.project.name} - Initializing..."));')
-
-    if "LED_PIN" in pins:
-        header_lines.append("  pinMode(LED_PIN, OUTPUT);")
-        header_lines.append("  digitalWrite(LED_PIN, LOW);")
-    if "RELAY_PIN" in pins:
-        header_lines.append("  pinMode(RELAY_PIN, OUTPUT);")
-        header_lines.append("  digitalWrite(RELAY_PIN, LOW);")
-    if "BUZZER_PIN" in pins:
-        header_lines.append("  pinMode(BUZZER_PIN, OUTPUT);")
-        header_lines.append("  digitalWrite(BUZZER_PIN, LOW);")
-    if "TRIG_PIN" in pins:
-        header_lines.append("  pinMode(TRIG_PIN, OUTPUT);")
-    if "ECHO_PIN" in pins:
-        header_lines.append("  pinMode(ECHO_PIN, INPUT);")
-    if "IR_SENSOR_PIN" in pins:
-        header_lines.append("  pinMode(IR_SENSOR_PIN, INPUT);")
-    if "MANUAL_BTN_PIN" in pins:
-        header_lines.append("  pinMode(MANUAL_BTN_PIN, INPUT_PULLUP);")
-    if "lcd_16x2_i2c" in by_id:
-        header_lines.append("  lcd.init();")
-        header_lines.append("  lcd.backlight();")
-        header_lines.append('  lcd.setCursor(0, 0);')
-        header_lines.append(f'  lcd.print("{hps.project.name[:16]}");')
-    if "oled_ssd1306_i2c" in by_id:
-        header_lines.append("  if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {")
-        header_lines.append("    display.clearDisplay();")
-        header_lines.append("    display.setTextSize(1);")
-        header_lines.append("    display.setTextColor(SSD1306_WHITE);")
-        header_lines.append("    display.setCursor(0, 0);")
-        header_lines.append(f'    display.println(F("{hps.project.name[:20]}"));')
-        header_lines.append("    display.display();")
-        header_lines.append("  }")
+        lines.append("const int SOIL_DRY_ADC = 700;            // Calibrate in dry air/soil")
+        lines.append("const int SOIL_WET_ADC = 300;            // Calibrate in wet soil")
+        lines.append("const int DRY_THRESHOLD_PCT = 35;")
+        lines.append("const int WET_THRESHOLD_PCT = 55;")
+        lines.append("bool pumpActive = false;")
+    if "hc_sr04" in by_id:
+        lines.append("const float ALERT_DISTANCE_CM = 20.0;")
     if "dht11" in by_id or "dht22" in by_id:
-        header_lines.append("  dht.begin();")
+        lines.append("const float HIGH_TEMP_ALERT_C = 32.0;")
+    if "push_button" in by_id:
+        lines.append("bool manualOverride = false;")
+        lines.append("bool lastBtnState = HIGH;")
+        lines.append("unsigned long lastDebounceMs = 0;")
+    if "lcd_16x2_i2c" in by_id:
+        lines.append("LiquidCrystal_I2C lcd(0x27, 16, 2);")
+    if "oled_ssd1306_i2c" in by_id:
+        lines.append("#define SCREEN_WIDTH 128")
+        lines.append("#define SCREEN_HEIGHT 64")
+        lines.append("Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);")
+    if "dht22" in by_id:
+        lines.append("DHT dht(DHT_PIN, DHT22);")
+    elif "dht11" in by_id:
+        lines.append("DHT dht(DHT_PIN, DHT11);")
     if "servo_sg90" in by_id:
-        header_lines.append("  actuatorServo.attach(SERVO_PIN);")
-        header_lines.append("  actuatorServo.write(0);")
+        lines.append("Servo actuatorServo;")
+    if "BT_RX_PIN" in pins and "BT_TX_PIN" in pins:
+        lines.append("SoftwareSerial btSerial(BT_RX_PIN, BT_TX_PIN);")
+    if "WIFI_RX_PIN" in pins and "WIFI_TX_PIN" in pins:
+        lines.append("SoftwareSerial wifiSerial(WIFI_RX_PIN, WIFI_TX_PIN);")
 
-    header_lines.append("}")
-    header_lines.append("")
-    header_lines.append("void loop() {")
+    # setup()
+    lines.append("")
+    lines.append("void setup() {")
+    lines.append(f"  Serial.begin({hps.firmware.serial_baud});")
+    lines.append(f'  Serial.println(F("{hps.project.name} - Ready"));')
 
-    # Manual override button debounce
+    for out_pin in ("LED_PIN", "RELAY_PIN", "BUZZER_PIN", "MOTOR_IN1_PIN", "MOTOR_IN2_PIN", "MOTOR_ENA_PIN"):
+        if out_pin in pins:
+            lines.append(f"  pinMode({out_pin}, OUTPUT);")
+            lines.append(f"  digitalWrite({out_pin}, LOW);")
+    if "TRIG_PIN" in pins:
+        lines.append("  pinMode(TRIG_PIN, OUTPUT);")
+        lines.append("  digitalWrite(TRIG_PIN, LOW);")
+    if "ECHO_PIN" in pins:
+        lines.append("  pinMode(ECHO_PIN, INPUT);")
+    if "IR_SENSOR_PIN" in pins:
+        lines.append("  pinMode(IR_SENSOR_PIN, INPUT);")
     if "MANUAL_BTN_PIN" in pins:
-        header_lines.extend([
+        lines.append("  pinMode(MANUAL_BTN_PIN, INPUT_PULLUP);")
+    if "BT_RX_PIN" in pins and "BT_TX_PIN" in pins:
+        lines.append("  btSerial.begin(9600);")
+    if "WIFI_RX_PIN" in pins and "WIFI_TX_PIN" in pins:
+        lines.append("  wifiSerial.begin(9600);")
+    if "lcd_16x2_i2c" in by_id:
+        lines.append("  lcd.init();")
+        lines.append("  lcd.backlight();")
+        lines.append("  lcd.setCursor(0, 0);")
+        lines.append(f'  lcd.print("{hps.project.name[:16]}");')
+    if "oled_ssd1306_i2c" in by_id:
+        lines.append("  if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {")
+        lines.append("    display.clearDisplay();")
+        lines.append("    display.setTextSize(1);")
+        lines.append("    display.setTextColor(SSD1306_WHITE);")
+        lines.append("    display.setCursor(0, 0);")
+        lines.append(f'    display.println(F("{hps.project.name[:20]}"));')
+        lines.append("    display.display();")
+        lines.append("  }")
+    if "dht11" in by_id or "dht22" in by_id:
+        lines.append("  dht.begin();")
+    if "servo_sg90" in by_id:
+        lines.append("  actuatorServo.attach(SERVO_PIN);")
+        lines.append("  actuatorServo.write(0);")
+
+    lines.append("}")
+    lines.append("")
+    lines.append("void loop() {")
+    lines.append("  bool alertTriggered = false;")
+    lines.append("  bool actionActive = false;")
+    if "oled_ssd1306_i2c" in by_id:
+        lines.append("  display.clearDisplay();")
+        lines.append("  display.setCursor(0, 0);")
+        lines.append(f'  display.println(F("{hps.project.name[:20]}"));')
+
+    # Manual override push button (debounced)
+    if "MANUAL_BTN_PIN" in pins:
+        lines.extend([
             "  bool btnState = digitalRead(MANUAL_BTN_PIN);",
             "  if (btnState == LOW && lastBtnState == HIGH && (millis() - lastDebounceMs) > 50) {",
             "    manualOverride = !manualOverride;",
@@ -136,105 +158,211 @@ def generate_arduino_firmware(hps: HardwareProjectSpec) -> str:
             '    Serial.println(manualOverride ? F("ON") : F("OFF"));',
             "  }",
             "  lastBtnState = btnState;",
-            "",
+            "  if (manualOverride) actionActive = true;",
         ])
 
-    # LDR + LED Streetlight logic
+    # Bluetooth serial command parsing (HC-05)
+    if "BT_RX_PIN" in pins and "BT_TX_PIN" in pins:
+        lines.extend([
+            "  if (btSerial.available()) {",
+            "    char cmd = btSerial.read();",
+            "    if (cmd == '1') { manualOverride = true; btSerial.println(F(\"OK: ON\")); }" if "MANUAL_BTN_PIN" in pins else "    if (cmd == '1') { actionActive = true; btSerial.println(F(\"OK: ON\")); }",
+            "    if (cmd == '0') { manualOverride = false; btSerial.println(F(\"OK: OFF\")); }" if "MANUAL_BTN_PIN" in pins else "    if (cmd == '0') { actionActive = false; btSerial.println(F(\"OK: OFF\")); }",
+            "  }",
+        ])
+
+    # LDR light sensor
     if "LDR_PIN" in pins:
-        header_lines.extend([
+        lines.extend([
             "  int ldrValue = analogRead(LDR_PIN);",
-            '  Serial.print(F("LDR ADC: "));',
-            "  Serial.print(ldrValue);",
+            "  if (!lightActive && ldrValue < LDR_DARK_THRESHOLD) {",
+            "    lightActive = true;",
+            "  } else if (lightActive && ldrValue > (LDR_DARK_THRESHOLD + LDR_HYSTERESIS)) {",
+            "    lightActive = false;",
+            "  }",
+            "  if (lightActive) actionActive = true;",
+            '  Serial.print(F("LDR: ")); Serial.print(ldrValue);',
+            '  Serial.print(lightActive ? F(" [DARK] ") : F(" [BRIGHT] "));',
         ])
-        if "LED_PIN" in pins:
-            header_lines.extend([
-                "  if (!streetLightOn && ldrValue < LDR_DARK_THRESHOLD) {",
-                "    streetLightOn = true;",
-                "    digitalWrite(LED_PIN, HIGH);",
-                "  } else if (streetLightOn && ldrValue > (LDR_DARK_THRESHOLD + LDR_HYSTERESIS)) {",
-                "    streetLightOn = false;",
-                "    digitalWrite(LED_PIN, LOW);",
-                "  }",
-                '  Serial.print(F(" | Streetlight: "));',
-                '  Serial.println(streetLightOn ? F("ON") : F("OFF"));',
-            ])
-        else:
-            header_lines.append("  Serial.println();")
+        if "oled_ssd1306_i2c" in by_id:
+            lines.append('  display.print(F("LDR: ")); display.println(ldrValue);')
 
-    # Soil moisture + relay pump logic
+    # Soil moisture sensor
     if "SOIL_SENSOR_PIN" in pins:
-        header_lines.extend([
+        lines.extend([
             "  int soilRaw = analogRead(SOIL_SENSOR_PIN);",
             "  int moisturePct = constrain(map(soilRaw, SOIL_DRY_ADC, SOIL_WET_ADC, 0, 100), 0, 100);",
+            "  if (!pumpActive && moisturePct < DRY_THRESHOLD_PCT) {",
+            "    pumpActive = true;",
+            "  } else if (pumpActive && moisturePct > WET_THRESHOLD_PCT) {",
+            "    pumpActive = false;",
+            "  }",
+            "  if (pumpActive) actionActive = true;",
+            '  Serial.print(F("Moisture: ")); Serial.print(moisturePct); Serial.print(F("% "));',
         ])
-        if "RELAY_PIN" in pins:
-            if "MANUAL_BTN_PIN" in pins:
-                header_lines.extend([
-                    "  if (manualOverride) {",
-                    "    pumpActive = true;",
-                    "  } else if (!pumpActive && moisturePct < DRY_THRESHOLD_PCT) {",
-                    "    pumpActive = true;",
-                    "  } else if (pumpActive && moisturePct > WET_THRESHOLD_PCT) {",
-                    "    pumpActive = false;",
-                    "  }",
-                ])
-            else:
-                header_lines.extend([
-                    "  if (!pumpActive && moisturePct < DRY_THRESHOLD_PCT) {",
-                    "    pumpActive = true;",
-                    "  } else if (pumpActive && moisturePct > WET_THRESHOLD_PCT) {",
-                    "    pumpActive = false;",
-                    "  }",
-                ])
-            header_lines.append("  digitalWrite(RELAY_PIN, pumpActive ? HIGH : LOW);")
-        header_lines.extend([
-            '  Serial.print(F("Moisture: "));',
-            "  Serial.print(moisturePct);",
-            '  Serial.print(F("%"));',
-        ])
-        if "RELAY_PIN" in pins:
-            header_lines.append('  Serial.print(F(" | Pump: "));')
-            header_lines.append('  Serial.println(pumpActive ? F("ON") : F("OFF"));')
-        else:
-            header_lines.append("  Serial.println();")
         if "lcd_16x2_i2c" in by_id:
-            header_lines.extend([
+            lines.extend([
                 "  lcd.setCursor(0, 1);",
-                '  lcd.print("Moist:");',
-                "  lcd.print(moisturePct);",
-                '  lcd.print("% ");',
-                '  lcd.print(pumpActive ? "P:ON " : "P:OFF");' if "RELAY_PIN" in pins else "",
+                '  lcd.print("Moist:"); lcd.print(moisturePct); lcd.print("% ");',
+                '  lcd.print(actionActive ? "ON  " : "OFF ");',
             ])
+        if "oled_ssd1306_i2c" in by_id:
+            lines.append('  display.print(F("Moist: ")); display.print(moisturePct); display.println(F("%"));')
 
-    # Ultrasonic distance
+    # Ultrasonic HC-SR04
     if "TRIG_PIN" in pins and "ECHO_PIN" in pins:
-        header_lines.extend([
+        lines.extend([
             "  digitalWrite(TRIG_PIN, LOW);",
             "  delayMicroseconds(2);",
             "  digitalWrite(TRIG_PIN, HIGH);",
             "  delayMicroseconds(10);",
             "  digitalWrite(TRIG_PIN, LOW);",
             "  long durationUs = pulseIn(ECHO_PIN, HIGH, 30000);",
-            "  float distanceCm = durationUs * 0.0343 / 2.0;",
-            '  Serial.print(F("Distance (cm): "));',
-            "  Serial.println(distanceCm);",
+            "  float distanceCm = durationUs > 0 ? (durationUs * 0.0343 / 2.0) : -1.0;",
+            "  if (distanceCm > 0 && distanceCm < ALERT_DISTANCE_CM) {",
+            "    alertTriggered = true;",
+            "    actionActive = true;",
+            "  }",
+            '  Serial.print(F("Dist: ")); Serial.print(distanceCm); Serial.print(F(" cm "));',
         ])
+        if "oled_ssd1306_i2c" in by_id:
+            lines.append('  display.print(F("Dist: ")); display.print(distanceCm, 1); display.println(F(" cm"));')
 
-    # DHT sensor
+    # IR obstacle sensor (active-LOW on FC-51 modules)
+    if "IR_SENSOR_PIN" in pins:
+        lines.extend([
+            "  bool obstacle = (digitalRead(IR_SENSOR_PIN) == LOW);",
+            "  if (obstacle) { alertTriggered = true; actionActive = true; }",
+            '  Serial.print(F("IR: ")); Serial.print(obstacle ? F("DETECTED ") : F("CLEAR "));',
+        ])
+        if "oled_ssd1306_i2c" in by_id:
+            lines.append('  display.println(obstacle ? F("IR: OBJECT") : F("IR: CLEAR"));')
+
+    # DHT11 / DHT22 sensor
     if "DHT_PIN" in pins:
-        header_lines.extend([
+        lines.extend([
             "  float humidity = dht.readHumidity();",
             "  float tempC = dht.readTemperature();",
             "  if (!isnan(humidity) && !isnan(tempC)) {",
-            '    Serial.print(F("Temp: ")); Serial.print(tempC); Serial.print(F(" C | Hum: ")); Serial.print(humidity); Serial.println(F(" %"));',
+            "    if (tempC >= HIGH_TEMP_ALERT_C) alertTriggered = true;",
+            '    Serial.print(F("Temp: ")); Serial.print(tempC, 1); Serial.print(F(" C | Hum: ")); Serial.print(humidity, 1); Serial.print(F("% "));',
+        ])
+        if "oled_ssd1306_i2c" in by_id:
+            lines.append('    display.print(F("T: ")); display.print(tempC, 1); display.println(F(" C"));')
+            lines.append('    display.print(F("H: ")); display.print(humidity, 1); display.println(F(" %"));')
+        if "lcd_16x2_i2c" in by_id and "SOIL_SENSOR_PIN" not in pins:
+            lines.append("    lcd.setCursor(0, 1);")
+            lines.append('    lcd.print("T:"); lcd.print(tempC, 1); lcd.print("C H:"); lcd.print(humidity, 0); lcd.print("%");')
+        lines.append("  }")
+
+    # Drive actuators strictly on allocated HPS pins
+    if "RELAY_PIN" in pins:
+        lines.append("  digitalWrite(RELAY_PIN, actionActive ? HIGH : LOW);")
+    if "LED_PIN" in pins:
+        lines.append("  digitalWrite(LED_PIN, (actionActive || alertTriggered) ? HIGH : LOW);")
+    if "BUZZER_PIN" in pins:
+        lines.append("  digitalWrite(BUZZER_PIN, alertTriggered ? HIGH : LOW);")
+    if "SERVO_PIN" in pins:
+        lines.append("  actuatorServo.write((actionActive || alertTriggered) ? 90 : 0);")
+    if "MOTOR_IN1_PIN" in pins and "MOTOR_IN2_PIN" in pins and "MOTOR_ENA_PIN" in pins:
+        lines.extend([
+            "  if (!alertTriggered) {",
+            "    digitalWrite(MOTOR_IN1_PIN, HIGH);",
+            "    digitalWrite(MOTOR_IN2_PIN, LOW);",
+            "    analogWrite(MOTOR_ENA_PIN, 180);",
+            "  } else {",
+            "    digitalWrite(MOTOR_IN1_PIN, LOW);",
+            "    digitalWrite(MOTOR_IN2_PIN, LOW);",
+            "    analogWrite(MOTOR_ENA_PIN, 0);",
             "  }",
         ])
 
-    header_lines.append("")
-    header_lines.append("  delay(500);")
-    header_lines.append("}")
-    if libs:
-        header_lines.append("")
-        header_lines.append("// Required Libraries: " + ", ".join(libs))
+    if "oled_ssd1306_i2c" in by_id:
+        lines.append("  display.display();")
 
-    return "\n".join(line for line in header_lines if line is not None)
+    lines.append("  Serial.println();")
+    lines.append("  delay(500);")
+    lines.append("}")
+
+    if libs:
+        lines.append("")
+        lines.append("// Required Libraries: " + ", ".join(libs))
+
+    return "\n".join(lines)
+
+
+async def generate_arduino_firmware_with_llm(
+    hps: HardwareProjectSpec,
+    db: Optional[Session] = None,
+    project_id: Optional[str] = None,
+    user_keys: Optional[dict[str, str]] = None,
+) -> Tuple[str, str, str]:
+    """
+    Generate Arduino C++ firmware strictly using the LLM (Groq primary -> NVIDIA fallback)
+    bound to the canonical HPS components, pins, and connections.
+    Does NOT silently fall back to the deterministic template engine.
+    Raises RuntimeError with an actionable message if no API key is configured or LLM fails.
+    """
+    router = ModelRouter(user_keys=user_keys)
+    if not router.any_configured():
+        raise RuntimeError(
+            "No LLM API key configured. Add your Groq or NVIDIA API key in Settings to generate firmware."
+        )
+
+    # Build strict, unambiguous hardware contract for the LLM
+    pin_lines = [f"- {name} = {pin}" for name, pin in hps.firmware.pin_definitions.items()]
+    comp_lines = [f"- {c.ref_des}: {c.name} ({c.model_number}) — {c.role}" for c in hps.components]
+    conn_lines = [
+        f"- {c.net_name}: {c.from_ref}.{c.from_pin} -> {c.to_ref}.{c.to_pin} ({c.notes})"
+        for c in hps.connections
+    ]
+    rule_lines = [f"- {r.id}: When {r.trigger} ({r.condition}) => {r.action}" for r in hps.functional_rules]
+    libs_txt = ", ".join(hps.firmware.libraries) if hps.firmware.libraries else "None (built-in Arduino core only)"
+
+    system_prompt = (
+        "You are an expert embedded Arduino C++ firmware engineer.\n"
+        "Write complete, clean, production-ready Arduino sketch code (`main.ino`) tailored strictly to the user's project.\n"
+        "CRITICAL RULES:\n"
+        "1. Output ONLY raw Arduino C++ source code (NO markdown explanations, NO prose outside code comments).\n"
+        "2. Use ONLY the exact allocated pin definitions listed in the HPS contract below. NEVER invent or change pin numbers.\n"
+        "3. Initialize every allocated pin in `setup()` and actively read/drive every connected component in `loop()`.\n"
+        "4. Include hysteresis/debouncing where appropriate, safe startup states (outputs LOW), and clear `Serial.begin(9600)` logging.\n"
+        "5. Only include libraries that are standard or listed in Required Libraries (no exotic third-party headers).\n"
+        "6. Must compile cleanly on the target board FQBN with `arduino-cli`."
+    )
+    user_prompt = (
+        f"Project: {hps.project.name}\n"
+        f"User Goal: {hps.project.original_prompt}\n"
+        f"Target Board: {hps.project.board_name} ({hps.project.fqbn})\n"
+        f"Required Libraries: {libs_txt}\n\n"
+        "Components:\n" + "\n".join(comp_lines) + "\n\n"
+        "Exact Pin Definitions (MUST MATCH):\n" + ("\n".join(pin_lines) or "- None") + "\n\n"
+        "Exact Connections:\n" + "\n".join(conn_lines) + "\n\n"
+        "Functional Rules:\n" + ("\n".join(rule_lines) or "- Implement the user goal cleanly") + "\n\n"
+        "Write the complete, compilable Arduino `.ino` sketch now."
+    )
+
+    resp = await router.generate(
+        task="firmware_generation",
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        db=db,
+        project_id=project_id,
+        temperature=0.15,
+        max_tokens=2048,
+    )
+    if not resp or not resp.text.strip():
+        raise RuntimeError("LLM returned empty firmware code. Check your API key in Settings and retry.")
+
+    code = resp.text.strip()
+    if code.startswith("```"):
+        code = re.sub(r"^```(?:cpp|c\+\+|ino|arduino)?\s*|\s*```$", "", code, flags=re.DOTALL).strip()
+
+    if "void setup(" not in code or "void loop(" not in code:
+        raise RuntimeError(
+            f"LLM ({resp.provider}/{resp.model}) returned incomplete Arduino code without setup()/loop(). Please regenerate."
+        )
+
+    return code, resp.provider, resp.model

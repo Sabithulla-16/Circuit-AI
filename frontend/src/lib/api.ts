@@ -19,7 +19,8 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     headers,
   });
 
-  if (res.status === 401) {
+  const isAuthEndpoint = path.startsWith("/auth/");
+  if (res.status === 401 && !isAuthEndpoint) {
     useAuthStore.getState().logout();
     throw new Error("Session expired. Please sign in again.");
   }

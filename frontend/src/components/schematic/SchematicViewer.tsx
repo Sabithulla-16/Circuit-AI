@@ -93,7 +93,7 @@ export const SchematicViewer: React.FC<Props> = ({ circuit, netlist }) => {
 
       {/* Viewport */}
       {subTab === "preview" && (
-        <div className="overflow-auto overscroll-contain bg-[#0a0f18] p-4 min-h-[460px] max-h-[680px]">
+        <div className="overflow-auto overscroll-contain bg-[#0a0f18] p-3 sm:p-4 min-h-[300px] sm:min-h-[460px] max-h-[680px]">
           <div
             style={{
               transform: `scale(${zoom})`,

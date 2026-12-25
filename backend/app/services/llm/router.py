@@ -17,15 +17,26 @@ logger = logging.getLogger(__name__)
 class ModelRouter:
     """Routes LLM tasks across Groq (primary) and NVIDIA (secondary) with safe fallback."""
 
-    def __init__(self) -> None:
+    def __init__(self, user_keys: Optional[Dict[str, str]] = None) -> None:
         self.settings = get_settings()
+        self.user_keys: Dict[str, str] = {
+            k.lower(): (v or "").strip() for k, v in (user_keys or {}).items() if v and str(v).strip()
+        }
         self.providers: Dict[str, LLMProvider] = {
             "groq": GroqProvider(),
             "nvidia": NvidiaProvider(),
         }
 
+    def _key_for(self, provider_name: str) -> str:
+        # Prefer the user's own API key over the system key when provided.
+        return self.user_keys.get(provider_name, "") or (
+            self.settings.GROQ_API_KEY.strip()
+            if provider_name == "groq"
+            else self.settings.NVIDIA_API_KEY.strip()
+        )
+
     def any_configured(self) -> bool:
-        return any(p.is_configured() for p in self.providers.values())
+        return any(bool(self._key_for(name)) for name in self.providers)
 
     def _ordered_providers(self) -> List[LLMProvider]:
         primary = self.settings.LLM_PROVIDER.lower()
@@ -88,13 +99,14 @@ class ModelRouter:
         json_mode: bool = False,
     ) -> Optional[LLMResponse]:
         """Try primary provider, then secondary on recoverable error. Returns None if none configured."""
-        ordered = [p for p in self._ordered_providers() if p.is_configured()]
+        ordered = [p for p in self._ordered_providers() if self._key_for(p.name)]
         if not ordered:
             return None
 
         last_err: Optional[Exception] = None
         for idx, provider in enumerate(ordered):
             model = self._model_for_task(provider.name, task)
+            key_override = self.user_keys.get(provider.name) or None
             try:
                 res = await provider.generate(
                     messages=messages,
@@ -102,6 +114,7 @@ class ModelRouter:
                     temperature=temperature,
                     max_tokens=max_tokens,
                     json_mode=json_mode,
+                    api_key_override=key_override,
                 )
                 self._log(
                     db,

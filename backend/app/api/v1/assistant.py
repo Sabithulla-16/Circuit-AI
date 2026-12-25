@@ -9,6 +9,7 @@ from app.models.db_models import AssistantMessage, HardwareSpecification, Profil
 from app.schemas.api import AssistantMessageResponse, AssistantRequest
 from app.schemas.hps import HardwareProjectSpec
 from app.services.assistant import handle_assistant_message
+from app.services.supabase_sync import sync_assistant_message
 
 router = APIRouter(prefix="/projects", tags=["assistant"])
 
@@ -59,9 +60,17 @@ async def send_assistant_message(
         raise HTTPException(status_code=400, detail="Generate the project first before using the assistant.")
     hps = HardwareProjectSpec(**spec.hps_json)
 
-    db.add(AssistantMessage(project_id=project_id, role="user", content=payload.message.strip()))
+    user_msg = AssistantMessage(project_id=project_id, role="user", content=payload.message.strip())
+    db.add(user_msg)
     db.commit()
+    db.refresh(user_msg)
+    sync_assistant_message(user_msg)
 
+    prefs = user.preferences or {}
+    user_keys = {
+        "groq": str(prefs.get("groq_api_key", "") or ""),
+        "nvidia": str(prefs.get("nvidia_api_key", "") or ""),
+    }
     reply, changes_summary, new_ver, provider, model = await handle_assistant_message(
         db=db,
         project=proj,
@@ -69,6 +78,7 @@ async def send_assistant_message(
         user_message=payload.message.strip(),
         user_id=user.id,
         apply_changes=payload.apply_changes,
+        user_keys=user_keys,
     )
     assistant_msg = AssistantMessage(
         project_id=project_id,
@@ -82,6 +92,7 @@ async def send_assistant_message(
     db.add(assistant_msg)
     db.commit()
     db.refresh(assistant_msg)
+    sync_assistant_message(assistant_msg)
 
     return AssistantMessageResponse(
         id=assistant_msg.id,
