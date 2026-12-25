@@ -59,7 +59,7 @@ Every generated artifact derives from one canonical, versioned **Hardware Projec
                     |                                   |
                     v                                   v
 +----------------------------------+  +-----------------------------------+
-|      SUPABASE (REST + Auth)      |  |         LOCAL SQLITE CACHE        |
+|   SUPABASE (REST + Auth + RLS)   |  |    SUPABASE PRIVATE STORAGE       |
 |  - Supabase Auth (users & JWT)   |  |  - Fast runtime relational state  |
 |  - REST tables (RLS isolated)    |  |  - Mirrors 1:1 with Supabase      |
 |  - Storage: project-artifacts    |  +-----------------------------------+
@@ -248,7 +248,8 @@ Or visit **`http://localhost:8000/api/v1/system/health`** (or **Settings → AI 
 
 | Variable | Required | Description |
 | :--- | :---: | :--- |
-| `SECRET_KEY` | Yes | Random secret string for signing local sessions |
+| `SECRET_KEY` | Yes | Random secret string (≥24 chars; required in production, never default) |
+| `API_KEY_ENCRYPTION_KEY` | Yes (prod) | Fernet key for encrypting user LLM API keys (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`) |
 | `AUTH_MODE` | Yes | `supabase` (recommended) or `local` |
 | `SUPABASE_URL` | Yes | Your Supabase project URL |
 | `SUPABASE_ANON_KEY` | Yes | Supabase anon / publishable key |
@@ -319,7 +320,7 @@ Or visit **`http://localhost:8000/api/v1/system/health`** (or **Settings → AI 
 - **Root Directory:** `backend`
 - **Runtime:** Docker (`backend/Dockerfile` pre-installs `ngspice`, `arduino-cli`, `arduino:avr`, and 5 common libraries)
 - **Health Check Path:** `/health`
-- **Environment Variables:** `APP_ENV=production`, `DEBUG=false`, `SECRET_KEY`, `AUTH_MODE=supabase`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET_PRIVATE=project-artifacts`, `SUPABASE_STORAGE_BUCKET_PUBLIC=hardware-assets`, `LLM_PROVIDER=groq`, `LLM_FALLBACK_PROVIDER=nvidia`, `GROQ_MODEL`, `NVIDIA_MODEL`, `CORS_ORIGINS=https://<your-frontend-url>`, `ARDUINO_CLI_PATH=arduino-cli`, `NGSPICE_PATH=ngspice`.
+- **Environment Variables:** `APP_ENV=production`, `DEBUG=false`, `SECRET_KEY`, `API_KEY_ENCRYPTION_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET_PRIVATE=project-artifacts`, `SUPABASE_STORAGE_BUCKET_PUBLIC=hardware-assets`, `LLM_PROVIDER=groq`, `LLM_FALLBACK_PROVIDER=nvidia`, `GROQ_MODEL`, `NVIDIA_MODEL`, `CORS_ORIGINS=https://<your-frontend-url>`, `ARDUINO_CLI_PATH=arduino-cli`, `NGSPICE_PATH=ngspice`.
 - **Keep-alive ping:** Monitor `GET https://<your-backend>.onrender.com/health` every 10–14 minutes via UptimeRobot or cron-job.org.
 
 ### Frontend — Static Site (Render / Vercel / Cloudflare Pages)

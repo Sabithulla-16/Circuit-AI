@@ -12,15 +12,45 @@ def validate_hps(hps: HardwareProjectSpec) -> HPSValidation:
     checks: List[HPSValidationCheck] = []
     by_id = {c.component_id: c for c in hps.components}
 
-    # 1. Voltage compatibility check
+    # 1. Per-part supply voltage range check (traces connected power rails from HPS netlist)
     logic_v = float(board["logic_voltage"])
+    rail_voltage = {"5V": 5.0, "VCC_5V": 5.0, "3V3": 3.3, "VCC_3V3": 3.3}
+    comp_by_ref = {c.ref_des: c for c in hps.components}
+    supply_issues = []
+    for conn in hps.connections:
+        for (self_ref, self_pin, other_ref, other_pin) in [
+            (conn.from_ref, conn.from_pin, conn.to_ref, conn.to_pin),
+            (conn.to_ref, conn.to_pin, conn.from_ref, conn.from_pin),
+        ]:
+            comp = comp_by_ref.get(self_ref)
+            if not comp or comp.category in ("board", "passive"):
+                continue
+            if self_pin.upper() in ("VCC", "VDD", "VIN", "5V", "3V3", "POWER"):
+                rv = rail_voltage.get(conn.net_name.upper()) or rail_voltage.get(other_pin.upper())
+                if rv is not None:
+                    if rv > comp.operating_voltage_max + 0.15 or rv < comp.operating_voltage_min - 0.15:
+                        supply_issues.append(
+                            f"{comp.ref_des} ({comp.name}) connected to {rv:.1f}V rail "
+                            f"outside rated {comp.operating_voltage_min:.1f}–{comp.operating_voltage_max:.1f}V"
+                        )
     voltage_issues = []
     for c in hps.components:
-        if c.category == "board" or c.category == "passive":
+        if c.category in ("board", "passive"):
             continue
         if c.operating_voltage_max < logic_v - 0.1:
             voltage_issues.append(f"{c.name} max {c.operating_voltage_max}V < board {logic_v}V")
-    if voltage_issues:
+
+    if supply_issues:
+        checks.append(
+            HPSValidationCheck(
+                name="Voltage compatibility",
+                status="error",
+                category="voltage",
+                message=f"Supply rail out of range: {'; '.join(dict.fromkeys(supply_issues))}.",
+                recommendation="Route each component to a regulated supply matching its rated voltage range.",
+            )
+        )
+    elif voltage_issues:
         checks.append(
             HPSValidationCheck(
                 name="Voltage compatibility",
@@ -36,7 +66,7 @@ def validate_hps(hps: HardwareProjectSpec) -> HPSValidation:
                 name="Voltage compatibility",
                 status="passed",
                 category="voltage",
-                message=f"All active components are compatible with {logic_v:.1f}V logic/supply rails.",
+                message=f"All active components are compatible with their connected rails and {logic_v:.1f}V logic.",
             )
         )
 
@@ -112,37 +142,87 @@ def validate_hps(hps: HardwareProjectSpec) -> HPSValidation:
         )
     )
 
-    # 5. LED current-limiting resistor protection
-    if "led_5mm_yellow" in by_id:
-        has_r = "resistor_220" in by_id or "resistor_330" in by_id
+    # 5. Per-LED series current-limiting resistor protection (actual connection-graph check)
+    led_comps = [c for c in hps.components if c.component_id.startswith("led_5mm")]
+    if led_comps:
+        unprotected_leds = []
+        for led in led_comps:
+            led_peers = set()
+            for conn in hps.connections:
+                if conn.from_ref == led.ref_des:
+                    led_peers.add(conn.to_ref)
+                elif conn.to_ref == led.ref_des:
+                    led_peers.add(conn.from_ref)
+            has_series_r = any(
+                (comp_by_ref.get(peer) and comp_by_ref[peer].component_id.startswith("resistor_"))
+                for peer in led_peers
+            )
+            if not has_series_r:
+                unprotected_leds.append(f"{led.ref_des} ({led.name})")
         checks.append(
             HPSValidationCheck(
                 name="LED current limiting",
-                status="passed" if has_r else "error",
+                status="error" if unprotected_leds else "passed",
                 category="protection",
                 message=(
-                    "220Ω/330Ω series resistor limits 5V LED current to ~9–14 mA (safe below 20 mA MCU pin recommendation)."
-                    if has_r
-                    else "LED lacks a series current-limiting resistor — risk of damaging LED and MCU pin."
+                    f"LED(s) missing a series current-limiting resistor in the netlist: {', '.join(unprotected_leds)}."
+                    if unprotected_leds
+                    else f"All {len(led_comps)} indicator LED(s) have a resistor wired directly in series."
+                ),
+                recommendation=(
+                    "Place a 220Ω or 330Ω resistor in series with each LED anode or cathode."
+                    if unprotected_leds
+                    else None
                 ),
             )
         )
 
-    # 6. Inductive load driver isolation
-    if "dc_motor_5v" in by_id:
-        has_driver = any(k in by_id for k in ("relay_module_5v", "l298n_driver", "mosfet_irlz44n", "transistor_2n2222"))
-        checks.append(
-            HPSValidationCheck(
-                name="Inductive load driver protection",
-                status="passed" if has_driver else "critical",
-                category="protection",
-                message=(
-                    "Motor/pump is isolated via relay/driver module instead of direct MCU pin drive."
-                    if has_driver
-                    else "DC motor/pump cannot be connected directly to an Arduino I/O pin."
-                ),
+    # 6. Inductive load driver isolation (actual connection-graph check)
+    motor_comps = [c for c in hps.components if c.component_id == "dc_motor_5v"]
+    driver_ids = {"relay_module_5v", "l298n_driver", "mosfet_irlz44n", "transistor_2n2222"}
+    if motor_comps:
+        direct_mcu = []
+        no_driver = []
+        for motor in motor_comps:
+            peers = set()
+            for conn in hps.connections:
+                if conn.from_ref == motor.ref_des:
+                    peers.add((conn.to_ref, conn.to_pin))
+                elif conn.to_ref == motor.ref_des:
+                    peers.add((conn.from_ref, conn.from_pin))
+            if any(ref == "U1" and pin not in ("5V", "3V3", "GND") for ref, pin in peers):
+                direct_mcu.append(motor.ref_des)
+            elif not any((comp_by_ref.get(ref) and comp_by_ref[ref].component_id in driver_ids) for ref, _ in peers):
+                no_driver.append(motor.ref_des)
+        if direct_mcu:
+            checks.append(
+                HPSValidationCheck(
+                    name="Inductive load driver protection",
+                    status="critical",
+                    category="protection",
+                    message=f"CRITICAL: Motor/pump {', '.join(direct_mcu)} is wired directly to an MCU I/O pin!",
+                    recommendation="Isolate every DC motor/pump behind a relay, MOSFET, transistor, or L298N driver.",
+                )
             )
-        )
+        elif no_driver:
+            checks.append(
+                HPSValidationCheck(
+                    name="Inductive load driver protection",
+                    status="critical",
+                    category="protection",
+                    message=f"CRITICAL: Motor/pump {', '.join(no_driver)} is not wired through any relay/driver module.",
+                    recommendation="Connect the motor/pump through the relay NO/COM contacts or L298N output terminals.",
+                )
+            )
+        else:
+            checks.append(
+                HPSValidationCheck(
+                    name="Inductive load driver protection",
+                    status="passed",
+                    category="protection",
+                    message=f"All {len(motor_comps)} motor/pump load(s) are wired through a dedicated driver/relay stage.",
+                )
+            )
 
     # 7. HC-05 / ESP8266 3.3V RX caution
     if "hc_05" in by_id or "esp8266_esp01" in by_id:

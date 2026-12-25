@@ -68,11 +68,13 @@ def generate_kicad_schematic(hps: HardwareProjectSpec) -> str:
 def generate_skidl_script(hps: HardwareProjectSpec) -> str:
     """Generate a reproducible SKiDL Python circuit definition derived from the canonical HPS."""
     lines = [
-        '"""',
+        "\"\"\"",
         f"Auto-generated SKiDL script for: {hps.project.name}",
         f"Board: {hps.project.board_name} ({hps.project.fqbn})",
         f"HPS Schema v{hps.schema_version} | Revision {hps.project.version_number}",
-        '"""',
+        "STATUS: UNEXECUTED EXPORT — SKiDL was not executed on this server.",
+        "Review and install `skidl` + KiCad symbol libraries locally before running.",
+        "\"\"\"",
         "from skidl import Part, Net, generate_netlist",
         "",
         "# Instantiate parts from HPS",

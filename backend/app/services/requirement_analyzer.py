@@ -137,7 +137,12 @@ def _deterministic_analyze(prompt: str, answers: Dict[str, Any]) -> Dict[str, An
         add_comp("dc_motor_5v")
         add_req("actuation", "Switch the water pump via a 5V single-channel relay module (never directly from an MCU pin).")
         if "pump_voltage" not in answers and "5v" not in p and "12v" not in p:
-            assumptions.append("Assumed a low-voltage 5V DC water pump powered from an external regulated supply via relay contacts.")
+            clarifications.append({
+                "id": "pump_voltage",
+                "question": "What is the operating voltage of your water pump?",
+                "options": ["5V DC (USB / regulated 5V)", "12V DC (external supply via relay)"],
+            })
+            assumptions.append("Awaiting confirmation of pump operating voltage (never assume high-current ratings).")
 
     if "servo" in p or "sg90" in p:
         add_comp("servo_sg90")
