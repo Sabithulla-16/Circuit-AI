@@ -16,7 +16,7 @@ from app.schemas.api import (
     RegisterRequest,
 )
 from app.services.supabase_client import get_supabase_client
-from app.services.supabase_sync import sync_profile
+from app.services.supabase_sync import hydrate_user_from_supabase, sync_profile
 
 router = APIRouter(tags=["auth"])
 
@@ -59,6 +59,9 @@ def _sync_local_profile(db: Session, user_id: str, email: str, full_name: str = 
         )
         db.add(profile)
         db.commit()
+        db.refresh(profile)
+        # Restore saved user preferences (e.g. BYO API keys, default board) after server restart
+        hydrate_user_from_supabase(db, profile.id)
         db.refresh(profile)
     sync_profile(profile)
     return profile

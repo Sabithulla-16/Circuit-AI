@@ -48,6 +48,7 @@ from app.services.simulator import run_ngspice_simulation
 from app.services.storage import read_local_file, save_local_file
 from app.services.supabase_sync import (
     delete_project as sb_delete_project,
+    hydrate_user_from_supabase,
     sync_export,
     sync_firmware,
     sync_project,
@@ -61,6 +62,10 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 
 def _owned_project(db: Session, project_id: str, user: Profile) -> Project:
     proj = db.get(Project, project_id)
+    if not proj:
+        # After a Render restart/redeploy, re-hydrate this user's projects from Supabase
+        hydrate_user_from_supabase(db, user.id)
+        proj = db.get(Project, project_id)
     if not proj or proj.user_id != user.id:
         raise HTTPException(status_code=404, detail="Project not found.")
     return proj
@@ -146,6 +151,10 @@ def list_projects(
     user: Profile = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Re-hydrate from Supabase if local SQLite cache was wiped by a Render restart
+    if db.query(Project).filter(Project.user_id == user.id).count() == 0:
+        hydrate_user_from_supabase(db, user.id)
+
     query = db.query(Project).filter(Project.user_id == user.id)
     if status_filter and status_filter != "all":
         query = query.filter(Project.status == status_filter)
