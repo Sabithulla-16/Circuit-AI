@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { CircuitBoard } from "lucide-react";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import { apiRequest } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 import type { UserProfile } from "@/types";
@@ -42,9 +42,7 @@ export const AuthPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-bg-base flex flex-col items-center justify-center px-4 py-12">
       <Link to="/" className="mb-8 flex items-center gap-2.5 text-text-primary">
-        <div className="flex h-9 w-9 items-center justify-center rounded border border-border-strong bg-bg-surface text-accent-primary">
-          <CircuitBoard className="h-5 w-5" />
-        </div>
+        <BrandLogo size={36} />
         <span className="text-base font-semibold tracking-tight">Prompt-to-Circuit AI</span>
       </Link>
 

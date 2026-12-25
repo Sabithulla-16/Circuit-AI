@@ -1,133 +1,217 @@
+<div align="center">
+
+<img src="frontend/public/logo.svg" alt="Prompt-to-Circuit AI Logo" width="84" height="84" />
+
 # Prompt-to-Circuit AI
 
-> Describe your hardware idea. Get a complete circuit, firmware, simulation, and downloadable engineering project.
+**Turn natural-language hardware ideas into validated circuits, schematics, wiring diagrams, compiled Arduino firmware, ngspice simulations, and downloadable engineering projects.**
 
-[![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square)](backend/)
-[![Frontend](https://img.shields.io/badge/Frontend-React%20%2B%20TypeScript-3867F5?style=flat-square)](frontend/)
-[![Database](https://img.shields.io/badge/Database-Supabase-169B70?style=flat-square)](supabase/)
+<p>
+  <img src="https://img.shields.io/badge/Release-v1.1.0-3867F5?style=flat-square" alt="Release v1.1.0" />
+  <img src="https://img.shields.io/badge/Frontend-React%2018%20%7C%20TypeScript%20%7C%20Vite-13B8CE?style=flat-square" alt="Frontend" />
+  <img src="https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.11-009688?style=flat-square" alt="Backend" />
+  <img src="https://img.shields.io/badge/Database-Supabase%20REST%20%2B%20Storage-169B70?style=flat-square" alt="Supabase" />
+  <img src="https://img.shields.io/badge/AI-Groq%20%7C%20NVIDIA-D99224?style=flat-square" alt="AI Providers" />
+  <img src="https://img.shields.io/badge/EDA-KiCad%20%7C%20SKiDL%20%7C%20ngspice%20%7C%20Arduino%20CLI-182235?style=flat-square" alt="EDA Tools" />
+</p>
+
+</div>
 
 ---
 
 ## About
 
-**Prompt-to-Circuit AI** is a full-stack AI-powered hardware engineering platform that transforms natural-language project descriptions into structured, validated, editable, and downloadable electronics projects.
+**Prompt-to-Circuit AI** is an end-to-end AI-powered electronics engineering workspace. Instead of letting an LLM guess pin numbers or invent electrical specs, the platform enforces a strict boundary between **probabilistic AI reasoning** and **deterministic hardware engineering**:
 
-The platform separates **probabilistic AI reasoning** from **deterministic hardware engineering**:
+- The **LLM layer** (Groq primary, NVIDIA fallback — with **Bring Your Own API Key** per user in Settings) interprets natural-language prompts, writes custom Arduino C++ firmware strictly bound to the allocated pins, and powers the contextual Markdown assistant.
+- The **deterministic engineering engine** handles verified component lookup, conflict-free pin allocation, electrical rule checks (ERC), KiCad `.kicad_sch` / SKiDL script generation, CAD SVG/PNG rendering, interactive per-pin wiring topology, real `arduino-cli` compilation, and real `ngspice` analog simulation.
 
-- **AI Layer** (Groq primary, NVIDIA secondary fallback — supports **Bring Your Own API Key** per user in Settings while keeping models managed by the system) extracts project requirements, generates tailored Arduino C++ firmware strictly bound to allocated pins, and powers the contextual workspace assistant.
-- **Deterministic Engineering Layer** handles verified component lookup, conflict-free pin allocation, electrical rule checks (ERC), KiCad schematic & SKiDL script generation, CAD SVG/PNG rendering, interactive per-pin React Flow wiring topology, real `arduino-cli` compilation, and real `ngspice` analog simulation.
-
-Every artifact derives from a single versioned **Hardware Project Specification (HPS v1.0)** so schematics, wiring diagrams, BOMs, firmware pin constants, assembly guides, and ZIP exports never drift apart.
+Every generated artifact derives from one canonical, versioned **Hardware Project Specification (HPS v1.0)** so schematics, wiring diagrams, BOM tables, firmware constants, assembly guides, and ZIP archives stay 100% in sync.
 
 ---
 
-## Release Highlights (`v1.1` — Arctic White Redesign & Cloud Ready)
+## System Architecture
 
-- **Arctic White Default Theme + Dark Mode** matching the unified 18-screen Stitch design system (`Inter` + `JetBrains Mono`).
-- **Dual Navigation Shells:** Persistent global sidebar (`Dashboard`, `My Projects`, `Hardware Catalogue`, `Templates`, `Settings`) and grouped workspace sidebar (`Project`, `Design`, `Engineering`, `Documentation`) with **13 nested workspace routes** and mobile/tablet slide-over drawers.
-- **BYO API Keys in Settings:** Each user can save their own **Groq** & **NVIDIA** API keys securely server-side (masked previews only; system models locked).
-- **LLM-Only Firmware Generation:** No silent fallback to static template code — Groq/NVIDIA write custom sketches strictly matched to the canonical HPS pins & connections, compiled with `arduino-cli` (`--jobs 1` + thread lock to stay within 512 MB RAM).
-- **36 Verified Components & 4 Arduino Boards:** Added PIR (`HC-SR501`), MQ-2 gas, BMP280, MPU-6050, DS18B20, 10kΩ potentiometer, RGB LED, rain sensor, sound sensor, and flame sensor.
-- **16 Verified Starter Templates** across IoT, Robotics, Home Automation, Sensor Systems, and Industrial Automation.
-- **Zero-Overlap Wiring Diagram & CAD Schematic:** Dedicated per-pin React Flow handles, click-to-isolate routing, crisp 2× PNG/SVG/CSV exports.
-- **Markdown AI Assistant:** Full GFM table rendering, code blocks, dynamic initial suggestions, and contextual follow-up chips.
-- **In-App Notifications:** Replaced all browser `confirm()` popups with accessible in-app `<ConfirmDialog />` and toast notifications.
-- **Supabase REST & Storage Persistence:** Syncs all tables and mirrors exported ZIPs to `project-artifacts` using only `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` (no `DATABASE_URL` required).
-- **Lightweight Health Endpoint:** `GET /health` returns instant `200 {"status": "ok"}` for Render health checks and keep-alive pings.
+```text
++-------------------------------------------------------------------------+
+|                     FRONTEND  (React + TypeScript + Vite)               |
+|  Arctic White Default Theme + Dark Mode  |  Global & Workspace Shells   |
+|  React Flow Wiring  |  Monaco C++ IDE  |  Recharts Waveforms  |  AI     |
++------------------------------------+------------------------------------+
+                                     |  HTTPS / REST + Bearer Auth
+                                     v
++-------------------------------------------------------------------------+
+|                       BACKEND  (FastAPI + Pydantic v2)                  |
+|                                                                         |
+|  [ AI Orchestration ]             [ Deterministic Engineering Engine ]  |
+|   - ModelRouter (Groq -> NVIDIA)   - Verified Catalogue (36 parts)      |
+|   - Per-user BYO API Keys          - Conflict-free Pin Allocator        |
+|   - Requirement Analyzer           - Circuit Planner & Netlist Gen      |
+|   - LLM-Only Firmware Writer       - Electrical Validator (ERC)         |
+|   - Contextual Assistant           - KiCad / SKiDL / SVG Schematic Gen  |
+|                                    - Assembly Guide & ZIP Exporter      |
+|                                                                         |
+|  [ External Hardware Binaries ]                                         |
+|   - arduino-cli (avr-gcc, --jobs 1 + lock)  -> real .hex & build log    |
+|   - ngspice                                 -> real .cir & waveforms    |
+|   - kicad-cli (local EDA)                   -> native KiCad 10 support  |
++-------------------+-----------------------------------+-----------------+
+                    |                                   |
+                    v                                   v
++----------------------------------+  +-----------------------------------+
+|      SUPABASE (REST + Auth)      |  |         LOCAL SQLITE CACHE        |
+|  - Supabase Auth (users & JWT)   |  |  - Fast runtime relational state  |
+|  - REST tables (RLS isolated)    |  |  - Mirrors 1:1 with Supabase      |
+|  - Storage: project-artifacts    |  +-----------------------------------+
+|  (URL + Anon + Secret key only)  |
++----------------------------------+
+```
+
+### Canonical Generation Pipeline
+
+```text
+User Prompt
+    |
+    v
+[ 01. Requirement Analysis ]  ->  Structured intent & components (LLM)
+    |
+    v
+[ 02. Component Selection  ]  ->  Verified ratings & footprints (Catalogue)
+    |
+    v
+[ 03. Pin Allocation & Plan ] ->  Conflict-free MCU pins & nets (HPS v1.0)
+    |
+    v
+[ 04. Electrical Validation ] ->  Voltage, current, ground & load ERC
+    |
+    v
+[ 05. Schematic & Wiring   ]  ->  KiCad, SKiDL, CAD SVG/PNG & React Flow
+    |
+    v
+[ 06. LLM Firmware Write   ]  ->  Tailored Arduino C++ (strict HPS pins)
+    |
+    v
+[ 07. arduino-cli Compile  ]  ->  Real avr-gcc compile + auto-lib retry
+    |
+    v
+[ 08. ngspice Simulation   ]  ->  Real analog transient (.cir + waveforms)
+    |
+    v
+[ 09. Assembly & Export    ]  ->  Markdown guide, version history & ZIP
+```
 
 ---
 
-## Quick Start (Local)
+## Key Features
 
+- **Unified Arctic White Workspace** — Clean light-first design system with full Dark Mode parity, persistent global sidebar, grouped workspace sidebar (`Project`, `Design`, `Engineering`, `Documentation`), 13 nested routes, and tablet/mobile slide-over drawers.
+- **36 Verified Components & 4 Arduino Boards** — Uno R3, Nano Classic, Mega 2560, Leonardo, plus sensors (`LDR`, `Soil Moisture`, `HC-SR04`, `IR`, `DHT11`, `DHT22`, `PIR HC-SR501`, `MQ-2`, `BMP280`, `MPU-6050`, `DS18B20`, `Rain`, `Sound`, `Flame`), actuators, displays (`LCD 16x2`, `I2C LCD`, `OLED SSD1306`), comms (`HC-05`, `ESP8266`), controls, and passives.
+- **16 Verified Starter Templates** — Streetlight, Smart Irrigation, Climate Monitor, Parking Sensor, IR Obstacle Gate, Bluetooth Relay, Dual-Motor Robot Driver, Wi-Fi Greenhouse Node, Temp-Controlled Fan, Soil Dryness Alarm, Doorway Alarm, Smart Dustbin, Garden Controller, Bluetooth Rover, Lab Environment Monitor, and Light-Tracking Servo.
+- **Bring Your Own API Keys (Settings)** — Per-user **Groq** and **NVIDIA** keys stored server-side with masked previews only; system models stay centrally managed.
+- **Zero-Overlap Wiring & CAD Schematic** — Dedicated per-pin React Flow handles, click-to-isolate wire tracing, numbered routing lanes, and high-res 2× PNG / SVG / CSV exports.
+- **Monaco Firmware IDE + Real Compilation** — Full C++ syntax highlighting, LLM-only code generation strictly matching HPS pins (no silent static fallback), serialized `arduino-cli` compilation (`--jobs 1`), and automatic allowlisted library installation.
+- **Honest ngspice Simulation** — Real `.cir` netlist generation and transient waveforms for supported analog subcircuits, explicitly labeling unsupported digital/RF/MCU modules instead of fabricating graphs.
+- **Markdown AI Assistant** — GFM table rendering, fenced code blocks, project-aware starter prompts, contextual follow-up chips, and versioned HPS edits.
+- **In-App Notifications** — Accessible toast notifications and confirmation dialogs replacing native browser popups.
+- **Complete ZIP Export & Version History** — Downloads only genuinely generated files with immutable HPS version snapshots and restore support.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend** | React 18, TypeScript, Vite, Tailwind CSS, React Flow, Monaco Editor, Recharts, TanStack Query, Zustand, Lucide Icons |
+| **Backend** | Python 3.11, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, httpx |
+| **Database, Auth & Storage** | Supabase Auth, REST API, Storage (`project-artifacts` / `hardware-assets`) using URL + Anon + Secret Key only |
+| **AI Providers** | Groq API (primary) + NVIDIA API (secondary fallback) |
+| **EDA & Tooling** | KiCad 10 (`kicad-cli`), SKiDL scripts, `arduino-cli` (`avr-gcc`), `ngspice` |
+
+---
+
+## Quick Start (Local Development)
+
+### 1. Environment Configuration
 ```powershell
-# 1. Configure environment
 cp .env.example .env
+```
+Set your `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. Optionally set system `GROQ_API_KEY` / `NVIDIA_API_KEY` (or let each user add their own in **Settings**).
 
-# 2. Backend
+### 2. Supabase Schema & Storage
+1. Run [`supabase/migrations/20260101000000_initial_schema.sql`](supabase/migrations/20260101000000_initial_schema.sql) in the Supabase SQL Editor.
+2. Create Storage buckets: `project-artifacts` (private) and `hardware-assets` (public).
+
+### 3. Run Backend & Frontend
+```powershell
+# Terminal 1 — Backend
 cd backend
 python -m venv .venv
 .\.venv\Scripts\activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 
-# 3. Frontend (new terminal)
+# Terminal 2 — Frontend
 cd frontend
 npm install
 npm run dev
 ```
 
-- **App:** `http://localhost:5173`
-- **API Docs:** `http://localhost:8000/docs`
+- **Web App:** `http://localhost:5173`
+- **Swagger API Docs:** `http://localhost:8000/docs`
 - **Health Ping:** `http://localhost:8000/health`
-- **Detailed System Health:** `http://localhost:8000/api/v1/system/health`
+- **System Capabilities:** `http://localhost:8000/api/v1/system/health`
 
 ---
 
-## Hosting Guide (Render + Supabase)
+## Deployment Guide (Render + Supabase)
 
-### 1. Supabase Setup
-1. Create a Supabase project.
-2. Run [`supabase/migrations/20260101000000_initial_schema.sql`](supabase/migrations/20260101000000_initial_schema.sql) in the SQL Editor.
-3. Create Storage buckets: `project-artifacts` (private) and `hardware-assets` (public).
-4. Copy `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
-
-### 2. Backend on Render (Docker Web Service)
+### Backend — Render Docker Web Service
 - **Root Directory:** `backend`
 - **Runtime:** Docker (`backend/Dockerfile` pre-installs `ngspice`, `arduino-cli`, `arduino:avr`, and 5 common libraries)
 - **Health Check Path:** `/health`
-- **Environment Variables:**
-  ```env
-  APP_ENV=production
-  DEBUG=false
-  SECRET_KEY=<long-random-secret>
-  AUTH_MODE=supabase
-  SUPABASE_URL=https://<project>.supabase.co
-  SUPABASE_ANON_KEY=<anon-key>
-  SUPABASE_SERVICE_ROLE_KEY=<secret-key>
-  SUPABASE_STORAGE_BUCKET_PRIVATE=project-artifacts
-  SUPABASE_STORAGE_BUCKET_PUBLIC=hardware-assets
-  LLM_PROVIDER=groq
-  LLM_FALLBACK_PROVIDER=nvidia
-  GROQ_MODEL=openai/gpt-oss-120b
-  NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
-  GROQ_API_KEY=<optional-system-fallback>
-  NVIDIA_API_KEY=<optional-system-fallback>
-  CORS_ORIGINS=https://<your-frontend-domain>
-  ARDUINO_CLI_PATH=arduino-cli
-  NGSPICE_PATH=ngspice
-  ```
-- **Memory note:** `arduino-cli` compiles are serialized with `--jobs 1` + a process lock so **512 MB Free** works for single-user / demo traffic. Use **1–2 GB RAM** for multi-user production.
+- **Environment Variables:** `APP_ENV=production`, `DEBUG=false`, `SECRET_KEY`, `AUTH_MODE=supabase`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET_PRIVATE=project-artifacts`, `SUPABASE_STORAGE_BUCKET_PUBLIC=hardware-assets`, `LLM_PROVIDER=groq`, `LLM_FALLBACK_PROVIDER=nvidia`, `GROQ_MODEL`, `NVIDIA_MODEL`, `CORS_ORIGINS=https://<your-frontend-url>`, `ARDUINO_CLI_PATH=arduino-cli`, `NGSPICE_PATH=ngspice`.
+- **Keep-alive ping:** Monitor `GET https://<your-backend>.onrender.com/health` every 10–14 minutes via UptimeRobot or cron-job.org.
 
-### 3. Frontend (Render Static Site / Vercel / Cloudflare Pages)
+### Frontend — Static Site (Render / Vercel / Cloudflare Pages)
 - **Root Directory:** `frontend`
 - **Build Command:** `npm install && npm run build`
 - **Publish Directory:** `dist`
-- **Environment Variables:**
-  ```env
-  VITE_API_BASE_URL=https://<your-backend>.onrender.com/api/v1
-  VITE_SUPABASE_URL=https://<project>.supabase.co
-  VITE_SUPABASE_ANON_KEY=<anon-key>
-  ```
-
-### 4. Keep-Alive Ping (Prevent Free-Tier Sleep)
-Point UptimeRobot / cron-job.org / Better Stack at:
-```text
-GET https://<your-backend>.onrender.com/health
-Interval: every 10–14 minutes
-```
+- **Environment Variables:** `VITE_API_BASE_URL=https://<your-backend>.onrender.com/api/v1`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
 
 ---
 
-## Verification
+## API Overview
 
-```powershell
-# Backend tests
-cd backend
-.\.venv\Scripts\python -m pytest -v
+| Group | Key Endpoints |
+| :--- | :--- |
+| **Health** | `GET /health`, `GET /api/v1/system/health` |
+| **Auth & Profile** | `POST /auth/register`, `POST /auth/login`, `GET/PATCH /profile`, `GET/PUT /profile/api-keys` |
+| **Projects** | `POST/GET /projects`, `GET/PATCH/DELETE /projects/{id}`, `POST /projects/{id}/generate`, `GET /projects/{id}/status` |
+| **Artifacts** | `GET /circuit`, `/netlist`, `/wiring`, `/bom`, `/validation`, `/assembly`, `/versions`, `/exports` |
+| **Firmware & Sim** | `GET/PUT /firmware`, `POST /firmware/compile`, `GET /simulation`, `POST /simulation/run` |
+| **Assistant** | `GET/POST /projects/{id}/assistant` |
+| **Catalogue** | `GET /boards`, `GET /components`, `GET /components/{id}` |
 
-# Frontend type-check & production build
-cd frontend
-npm run build
+---
+
+## Engineering Safety & Honesty
+
+- Automated **ERC checks** do not guarantee physical safety or functionality—always verify component ratings, polarity, and external power supplies before energizing hardware.
+- **`ngspice`** simulates supported analog/discrete subcircuits only; unsupported digital-protocol ICs, RF modules, and microcontroller firmware execution are explicitly labeled rather than fabricated.
+- **`arduino-cli`** compilation status always reflects real `avr-gcc` compiler output.
+
+---
+
+## Repository Structure
+
+```text
+Circuit-AI/
+├── backend/              # FastAPI API, HPS schema, LLM providers, circuit/firmware/SPICE pipeline
+├── frontend/             # React + TypeScript + Vite Arctic White workspace, public/logo.svg & favicon.svg
+├── supabase/             # PostgreSQL migrations, RLS policies, seed SQL, config
+├── docs/                 # Design spec, architecture, database, API, and hardware support docs
+├── docker-compose.yml
+└── .env.example
 ```
 
 ## Documentation

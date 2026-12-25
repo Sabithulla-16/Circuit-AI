@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  CircuitBoard,
   Cpu,
   FolderKanban,
   LayoutDashboard,
@@ -13,6 +12,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import { useAuthStore } from "@/stores/authStore";
 import { useThemeStore } from "@/stores/themeStore";
 import { cn } from "@/lib/utils";
@@ -53,9 +53,7 @@ export const GlobalLayout: React.FC<GlobalLayoutProps> = ({
     <div className="flex flex-col h-full bg-bg-surface">
       <div className="h-14 px-4 flex items-center justify-between border-b border-border-subtle shrink-0">
         <Link to="/dashboard" className="flex items-center gap-2.5 text-text-primary">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-primary text-white">
-            <CircuitBoard className="h-4 w-4" />
-          </div>
+          <BrandLogo size={30} />
           <span className="text-sm font-semibold tracking-tight">Prompt-to-Circuit</span>
         </Link>
         <button

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CircuitBoard, Moon, Sun, ShieldCheck, FileCode2, Activity, Layers } from "lucide-react";
+import { Moon, Sun, ShieldCheck, FileCode2, Activity, Layers } from "lucide-react";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import { useThemeStore } from "@/stores/themeStore";
 import { useAuthStore } from "@/stores/authStore";
 import { Button, Textarea } from "@/components/ui/primitives";
@@ -45,10 +46,8 @@ export const LandingPage: React.FC = () => {
       <header className="border-b border-border-subtle bg-bg-surface">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 lg:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded border border-border-strong bg-bg-elevated text-accent-primary">
-              <CircuitBoard className="h-4 w-4" />
-            </div>
-            <span className="font-display text-sm font-semibold tracking-tight">Prompt-to-Circuit AI</span>
+            <BrandLogo size={30} />
+            <span className="text-sm font-semibold tracking-tight">Prompt-to-Circuit AI</span>
           </div>
 
           <div className="flex items-center gap-2">
