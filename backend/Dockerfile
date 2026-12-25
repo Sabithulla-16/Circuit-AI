@@ -20,7 +20,18 @@ RUN curl -fsSL https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Linux
     && arduino-cli version \
     && arduino-cli core update-index \
     && arduino-cli core install arduino:avr \
-    && arduino-cli lib install "LiquidCrystal I2C" "DHT sensor library" "Adafruit SSD1306" "Adafruit GFX Library" "Servo"
+    && arduino-cli lib install \
+      "LiquidCrystal I2C" \
+      "LiquidCrystal" \
+      "DHT sensor library" \
+      "Adafruit SSD1306" \
+      "Adafruit GFX Library" \
+      "Adafruit BMP280 Library" \
+      "Adafruit MPU6050" \
+      "Adafruit Unified Sensor" \
+      "OneWire" \
+      "DallasTemperature" \
+      "Servo"
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

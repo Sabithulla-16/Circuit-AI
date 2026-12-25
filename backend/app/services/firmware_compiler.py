@@ -16,9 +16,15 @@ _COMPILE_LOCK = threading.Lock()
 # Safe allowlist of official Arduino libraries that can be auto-installed if missing during compile.
 MISSING_HEADER_TO_LIB = {
     "LiquidCrystal_I2C.h": "LiquidCrystal I2C",
+    "LiquidCrystal.h": "LiquidCrystal",
     "DHT.h": "DHT sensor library",
     "Adafruit_SSD1306.h": "Adafruit SSD1306",
     "Adafruit_GFX.h": "Adafruit GFX Library",
+    "Adafruit_BMP280.h": "Adafruit BMP280 Library",
+    "Adafruit_MPU6050.h": "Adafruit MPU6050",
+    "Adafruit_Sensor.h": "Adafruit Unified Sensor",
+    "OneWire.h": "OneWire",
+    "DallasTemperature.h": "DallasTemperature",
     "Servo.h": "Servo",
 }
 
