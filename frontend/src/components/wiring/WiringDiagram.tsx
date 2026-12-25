@@ -193,48 +193,47 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
       });
     }
 
-    let col0Y = 40;
-    let col1Y = 40;
-    peripherals.forEach((n, idx) => {
+    // Single clean vertical column for peripherals — wires exit into the open left channel
+    // so NO wire ever runs behind or across a component card!
+    let curY = 40;
+    peripherals.forEach((n) => {
       const pinCount = ((n.data.pins as string[]) || []).length;
-      const estimatedH = 110 + pinCount * 30;
-      const isCol0 = idx % 2 === 0;
-      const x = isCol0 ? 480 : 870;
-      const y = isCol0 ? col0Y : col1Y;
-      if (isCol0) col0Y += estimatedH + 55;
-      else col1Y += estimatedH + 55;
-
+      const estimatedH = 108 + pinCount * 30;
       laidOut.push({
         ...(n as unknown as Node),
-        position: { x, y },
+        position: { x: 560, y: curY },
         data: { ...n.data, pinColors: pinColorsByNode[n.id] || {} },
       });
+      curY += estimatedH + 44;
     });
 
     return laidOut;
   }, [wiring.nodes, pinColorsByNode]);
 
-  // Clean pin-to-pin edges with NO overlapping black pill labels — click any edge/row/node to inspect
+  // Clean pin-to-pin edges with unique channel offset per connection so lines NEVER overlap
   const rfEdges: Edge[] = useMemo(() => {
-    return wiring.edges.map((edge) => {
+    return wiring.edges.map((edge, idx) => {
       const d = (edge.data || {}) as { from_pin?: string; to_pin?: string; net_name?: string };
       const stroke = (edge.style?.stroke as string) || "#38bdf8";
       const isHighlighted =
         activeEdgeId === edge.id ||
         (!activeEdgeId && (!selectedRef || edge.source === selectedRef || edge.target === selectedRef));
 
-      // Always source from MCU right side when MCU is involved
-      const flip = edge.target === "U1" && edge.source !== "U1";
+      // Always route through the open channel on the left side of peripheral nodes
+      const isU1Src = edge.source === "U1";
+      const isU1Tgt = edge.target === "U1";
+      const flip = isU1Tgt && !isU1Src;
       const srcNode = flip ? edge.target : edge.source;
       const tgtNode = flip ? edge.source : edge.target;
       const srcPin = flip ? d.to_pin : d.from_pin;
       const tgtPin = flip ? d.from_pin : d.to_pin;
+      const peripheralToPeripheral = !isU1Src && !isU1Tgt;
 
       return {
         id: edge.id,
         source: srcNode,
         target: tgtNode,
-        sourceHandle: srcPin ? `out-${srcPin}` : undefined,
+        sourceHandle: srcPin ? (peripheralToPeripheral ? `in-${srcPin}` : `out-${srcPin}`) : undefined,
         targetHandle: tgtPin ? `in-${tgtPin}` : undefined,
         type: "smoothstep",
         animated: isHighlighted && Boolean(edge.animated),
@@ -249,7 +248,7 @@ export const WiringDiagram: React.FC<Props> = ({ projectId, wiring, schematicSvg
           strokeWidth: activeEdgeId === edge.id ? 3.2 : isHighlighted ? 2.2 : 1.1,
           opacity: isHighlighted ? 0.95 : 0.14,
         },
-        pathOptions: { borderRadius: 8, offset: 24 },
+        pathOptions: { borderRadius: 6, offset: 28 + idx * 18 },
       } as Edge;
     });
   }, [wiring.edges, selectedRef, activeEdgeId]);

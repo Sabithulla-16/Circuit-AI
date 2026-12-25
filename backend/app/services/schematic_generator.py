@@ -103,29 +103,28 @@ def generate_skidl_script(hps: HardwareProjectSpec) -> str:
 def generate_schematic_svg(hps: HardwareProjectSpec) -> str:
     """
     Generate a high-clarity technical CAD SVG schematic directly from the canonical HPS.
-    Uses dedicated orthogonal routing lanes, explicit pin-direction badges, non-overlapping net labels,
-    and clear electrical metadata on every node.
+    Uses a SINGLE clean vertical peripheral column on the right with a wide dedicated routing
+    channel between U1 and the peripherals. Every connection gets its own vertical lane inside
+    the channel so NO wire can EVER pass over or behind ANY component box.
     """
     peripherals = [c for c in hps.components if c.category != "board"]
     mcu = next((c for c in hps.components if c.category == "board"), None)
 
     num_nets = max(1, len(hps.connections))
-    routing_channel_w = max(240, num_nets * 24 + 90)
-    mcu_x, mcu_y, mcu_w = 60, 120, 235
-    periph_x_col0 = mcu_x + mcu_w + routing_channel_w
-    periph_col_gap = 340
-    periph_w = 270
-    periph_cols = 2 if len(peripherals) > 3 else 1
-    rows = max(1, (len(peripherals) + periph_cols - 1) // periph_cols)
+    lane_step = 30
+    routing_channel_w = max(280, num_nets * lane_step + 110)
+    mcu_x, mcu_y, mcu_w = 60, 110, 240
+    periph_x = mcu_x + mcu_w + routing_channel_w
+    periph_w = 300
 
     # Guarantee enough width so bottom legend & summary text never collide
-    width = max(1060, periph_x_col0 + (periph_cols * periph_w) + ((periph_cols - 1) * 70) + 70)
+    width = max(1080, periph_x + periph_w + 70)
 
-    # Pre-compute dynamic per-column Y layout so tall component boxes NEVER overlap
-    col_y_tracker = [120] * periph_cols
+    # Single vertical stack of peripherals — all pins exit LEFT into the open channel
+    # => mathematically impossible for any wire to cross over/behind a component box!
+    cur_y = 110
     periph_layout: List[Tuple[int, int, int, List[str]]] = []
-    for idx, comp in enumerate(peripherals):
-        col = idx % periph_cols
+    for comp in peripherals:
         comp_pins: List[str] = []
         for conn in hps.connections:
             if conn.from_ref == comp.ref_des and conn.from_pin not in comp_pins:
@@ -134,13 +133,11 @@ def generate_schematic_svg(hps: HardwareProjectSpec) -> str:
                 comp_pins.append(conn.to_pin)
         if not comp_pins:
             comp_pins = [p["name"] for p in comp.pins[:4]] or ["1", "2"]
-        bh = max(124, 78 + len(comp_pins) * 30)
-        bx = periph_x_col0 + col * periph_col_gap
-        by = col_y_tracker[col]
-        col_y_tracker[col] += bh + 44  # generous vertical gap between boxes
-        periph_layout.append((bx, by, bh, comp_pins))
+        bh = max(116, 72 + len(comp_pins) * 28)
+        periph_layout.append((periph_x, cur_y, bh, comp_pins))
+        cur_y += bh + 38
 
-    height = max(620, max(col_y_tracker) + 84)
+    height = max(620, cur_y + 84)
 
     # Collect unique MCU pins used
     mcu_pins: List[str] = []
@@ -247,9 +244,9 @@ def generate_schematic_svg(hps: HardwareProjectSpec) -> str:
             if net_lbl:
                 svg.append(f'<text x="{bx + bw - 12}" y="{py + 4}" fill="{p_color}" font-size="9" text-anchor="end">{html.escape(net_lbl)}</text>')
 
-    # Orthogonal non-overlapping Manhattan routing — each connection gets its own unique vertical lane!
-    lane_start = mcu_x + mcu_w + 48
-    lane_step = max(18, min(28, (routing_channel_w - 75) / max(1, num_nets)))
+    # Orthogonal non-overlapping Manhattan routing — EVERY connection gets its own unique lane inside the open channel
+    lane_start = mcu_x + mcu_w + 55
+    effective_step = max(24, min(32, (routing_channel_w - 95) / max(1, num_nets)))
     for idx, conn in enumerate(hps.connections):
         p1 = pin_coords.get((conn.from_ref, conn.from_pin))
         p2 = pin_coords.get((conn.to_ref, conn.to_pin))
@@ -258,21 +255,17 @@ def generate_schematic_svg(hps: HardwareProjectSpec) -> str:
         x1, y1 = p1
         x2, y2 = p2
         color = conn.wire_color or "#38bdf8"
-        lane_x = lane_start + idx * lane_step
-
-        # For peripheral-to-peripheral connections (e.g., resistor to LED), route cleanly just left of column
-        if conn.from_ref != "U1" and conn.to_ref != "U1":
-            lane_x = min(x1, x2) - 24 - (idx % 4) * 14
+        lane_x = lane_start + idx * effective_step
 
         svg.append(
             f'<polyline points="{x1},{y1} {lane_x},{y1} {lane_x},{y2} {x2},{y2}" '
-            f'fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round" opacity="0.9"/>'
+            f'fill="none" stroke="{color}" stroke-width="2.1" stroke-linejoin="round" opacity="0.95"/>'
         )
-        # Connection index marker pill at vertical trunk midpoint so every single line is traceable
-        mid_y = (y1 + y2) / 2.0
+        # Connection index marker pill staggered vertically along its own unique lane
+        mid_y = y1 + (y2 - y1) * (0.28 + 0.44 * ((idx % 5) / 4.0))
         tag = f"{idx + 1}"
-        svg.append(f'<circle cx="{lane_x}" cy="{mid_y}" r="8" fill="#0a0f18" stroke="{color}" stroke-width="1.3"/>')
-        svg.append(f'<text x="{lane_x}" y="{mid_y + 3}" fill="{color}" font-size="8.5" font-weight="700" text-anchor="middle">{tag}</text>')
+        svg.append(f'<circle cx="{lane_x}" cy="{mid_y:.1f}" r="9" fill="#0a0f18" stroke="{color}" stroke-width="1.4"/>')
+        svg.append(f'<text x="{lane_x}" y="{mid_y + 3.2:.1f}" fill="{color}" font-size="9" font-weight="700" text-anchor="middle">{tag}</text>')
 
     # Bottom Legend + Wire Index Key
     ly = height - 54

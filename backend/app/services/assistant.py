@@ -99,60 +99,50 @@ async def handle_assistant_message(
         )
         return reply, summary, next_ver, "deterministic-hps", "revision-engine"
 
-    # Try LLM for contextual explanation when configured
+    # LLM-only responses strictly grounded in the canonical HPS (no deterministic canned Q&A)
     router = ModelRouter(user_keys=user_keys)
-    if router.any_configured():
-        hps_compact = {
-            "project": hps.project.model_dump(),
-            "components": [{"ref": c.ref_des, "name": c.name, "role": c.role, "v": c.nominal_voltage, "ma": c.typical_current_ma} for c in hps.components],
-            "connections": [{"net": c.net_name, "from": f"{c.from_ref}.{c.from_pin}", "to": f"{c.to_ref}.{c.to_pin}", "notes": c.notes} for c in hps.connections],
-            "validation": hps.validation.model_dump(),
-            "firmware_pins": hps.firmware.pin_definitions,
-        }
-        try:
-            resp = await router.generate(
-                task="explanation",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are an expert electronics engineer embedded inside Prompt-to-Circuit AI. "
-                            "Answer the user's question strictly using the provided canonical HPS JSON. "
-                            "Never invent pin numbers or electrical specifications. "
-                            "Format clearly using Markdown (tables for pinouts/specs, bullet lists, and code blocks). "
-                            "Finish your response completely without trailing off."
-                        ),
-                    },
-                    {"role": "user", "content": f"Current HPS:\n{json.dumps(hps_compact)}\n\nQuestion: {user_message}"},
-                ],
-                db=db,
-                project_id=project.id,
-                temperature=0.25,
-                max_tokens=2048,
-            )
-            if resp:
-                return resp.text, None, None, resp.provider, resp.model
-        except Exception:
-            pass
-
-    # Deterministic HPS-aware explanation fallback
-    comp_lines = [f"- **{c.ref_des} ({c.name})**: {c.role} ({c.nominal_voltage}V, ~{c.typical_current_ma}mA)" for c in hps.components]
-    pin_lines = [f"- `{k}` → `{v}`" for k, v in hps.firmware.pin_definitions.items()]
-    if "why" in msg or "explain" in msg or "pin" in msg or "component" in msg:
-        text = (
-            f"### {hps.project.name} (v{hps.project.version_number})\n"
-            f"This design runs on **{hps.project.board_name}** (`{hps.project.fqbn}`) with ERC status **{hps.validation.status.upper()}**.\n\n"
-            f"**Selected Components:**\n" + "\n".join(comp_lines) + "\n\n"
-            f"**Pin Assignments:**\n" + ("\n".join(pin_lines) if pin_lines else "- Power/ground connections only") + "\n\n"
-            "_Tip: You can ask me to `add OLED display`, `add buzzer`, `add manual button`, or `switch to Arduino Mega` to regenerate the HPS._"
+    if not router.any_configured():
+        return (
+            "No LLM API key is configured. Add your personal **Groq** or **NVIDIA** API key in **Settings → Personal AI Provider Keys** to ask questions with the AI assistant.",
+            None,
+            None,
+            "none",
+            "unconfigured",
         )
-        return text, None, None, "deterministic-hps", "explainer"
 
-    return (
-        f"I inspected **{hps.project.name} v{hps.project.version_number}** ({len(hps.components)} components, {len(hps.connections)} connections, ERC: {hps.validation.status.upper()}). "
-        "Try asking *\"Explain this circuit\"*, *\"Why is each pin used?\"*, *\"Add an OLED display\"*, *\"Add a buzzer\"*, *\"Add manual button\"*, or *\"Switch to Arduino Mega\"*.",
-        None,
-        None,
-        "deterministic-hps",
-        "explainer",
+    hps_compact = {
+        "project": hps.project.model_dump(),
+        "components": [{"ref": c.ref_des, "name": c.name, "role": c.role, "v": c.nominal_voltage, "ma": c.typical_current_ma} for c in hps.components],
+        "connections": [{"net": c.net_name, "from": f"{c.from_ref}.{c.from_pin}", "to": f"{c.to_ref}.{c.to_pin}", "notes": c.notes} for c in hps.connections],
+        "validation": hps.validation.model_dump(),
+        "firmware_pins": hps.firmware.pin_definitions,
+    }
+    resp = await router.generate(
+        task="explanation",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are an expert electronics engineer embedded inside Prompt-to-Circuit AI. "
+                    "Answer the user's question strictly using the provided canonical HPS JSON. "
+                    "Never invent pin numbers or electrical specifications. "
+                    "Format clearly using Markdown (tables for pinouts/specs, bullet lists, and code blocks). "
+                    "Finish your response completely without trailing off."
+                ),
+            },
+            {"role": "user", "content": f"Current HPS:\n{json.dumps(hps_compact)}\n\nQuestion: {user_message}"},
+        ],
+        db=db,
+        project_id=project.id,
+        temperature=0.25,
+        max_tokens=2048,
     )
+    if not resp or not resp.text.strip():
+        return (
+            "The AI provider returned an empty response. Please try again or verify your API key in **Settings**.",
+            None,
+            None,
+            "error",
+            "empty",
+        )
+    return resp.text, None, None, resp.provider, resp.model
